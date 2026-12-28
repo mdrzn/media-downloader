@@ -1,0 +1,122 @@
+namespace app
+
+priv fn new_channel(raw: str) -> Option<Channel> {
+    let v = std.text.ascii_lower_str(raw.trim())
+    let url = if v.contains("://") { v.clone() } else { "https://$v" }
+    let site = platform(url)
+    let pieces = std.text.split(url,"/")
+    if site == "" || pieces.len() < 4 { return .None }
+    let name = std.text.split(pieces[3],"?")[0].clone()
+    if name == "" || name.len() > 64 || name == "videos" { return .None }
+    for ch in name.chars() {
+        if !(ch >= 'a' && ch <= 'z') && !(ch >= '0' && ch <= '9') && ch != '_' && ch != '-' { return .None }
+    }
+    .Some(Channel { name: move name, platform: move site })
+}
+priv fn schedule_channels(mut s: Screen) needs { Win } {
+    s.watcher.next = Win.clock()+s.prefs.check_minutes*60000
+    if s.watcher.child.handle != 0 || !s.watcher.queue.is_empty() { return }
+    for i in 0..s.prefs.channels.len() {
+        if s.prefs.channels[i].enabled { s.watcher.queue.push(i) }
+    }
+}
+priv fn start_scan(mut s: Screen, index: u64, latest: bool, live: bool) needs { Sys } {
+    let url = channel_url(s.prefs.channels[index])
+    let suffix = if s.prefs.channels[index].platform == "kick" { "/videos" } else { "/videos?filter=archives" }
+    let args: Vec<str> = ["--ignore-config","--socket-timeout","20","--retries","1","--encoding","utf-8","--no-warnings"]
+    if live { args.append_cloned(["--skip-download","--print","is_live","--",url]) }
+    else { args.append_cloned(["--flat-playlist","--playlist-end","15","--print","%(id)s\t%(url)s","--","$url$suffix"]) }
+    s.watcher.id = index
+    s.watcher.latest = latest
+    s.watcher.checking_live = live
+    s.watcher.child = start("${s.tools}\\yt-dlp.exe",args,"${s.root}\\channels.log",s.root)
+    s.prefs.channels[index].result = if s.watcher.child.handle == 0 { "Avvio non riuscito" } else { "Controllo…" }
+}
+priv fn seen(ch: Channel, key: str) -> bool {
+    for old in ch.seen { if old == key { return true } }
+    false
+}
+priv fn apply_scan(mut s: Screen, i: u64, live: bool) needs { Sys, Win, std.sys.Fs } {
+    let initial = !s.prefs.channels[i].initialized && !s.watcher.latest
+    let latest = s.watcher.latest
+    let count = 0u64
+    let first = true
+    let audio = s.prefs.channels[i].audio
+    let subs = s.prefs.channels[i].transcribe
+    let lines = std.text.lines_views(s.watcher.listing)
+    let links: Vec<str> = []
+    let ids: Vec<str> = []
+    for line in lines {
+        let pair = std.text.split(line.trim(),"\t")
+        if pair.len() != 2 || pair[0] == "NA" || platform(pair[1]) != s.prefs.channels[i].platform { continue }
+        if first && live { first = false; continue }
+        first = false
+        if !latest && seen(s.prefs.channels[i],pair[0]) { continue }
+        ids.push(pair[0].clone())
+        links.push(pair[1].clone())
+        if latest { break }
+    }
+    if !initial && !latest && !links.is_empty() {
+        let free = 0u64
+        if Sys.disk(wide(s.prefs.stream_folder).view_of(),mut free,0,0) == 0 || free/1073741824 < s.prefs.min_free_gb {
+            s.prefs.channels[i].result = "Controlla lo spazio disponibile"
+            return
+        }
+    }
+    for k in 0..links.len() {
+        let idx = links.len()-k-1
+        if !initial && add_task(mut s,links[idx],false,audio,subs) {
+            let at = s.tasks.len()-1
+            let ch = s.prefs.channels[i]
+            let sub = if ch.folder == "" { ch.name.clone() } else { ch.folder.clone() }
+            if sub != "." && sub != ".." && !sub.contains("\\") && !sub.contains("/") && !sub.contains(":") {
+                s.tasks[at].channel = true
+                s.tasks[at].target = "${s.prefs.stream_folder}\\$sub"
+            }
+            count += 1
+        }
+        if !latest { s.prefs.channels[i].seen.push(ids[idx].clone()) }
+    }
+    if !latest { s.prefs.channels[i].initialized = true }
+    let status = if initial { "Registrati ${ids.len()} VOD" } else if count == 0 { "Nessun nuovo VOD" } else { "$count aggiunti alla coda" }
+    s.prefs.channels[i].result = status.clone()
+    if latest { notice(mut s,status) }
+}
+priv fn watcher_step(mut s: Screen) -> bool needs { Sys, Win, std.sys.Fs } {
+    if s.watcher.child.handle != 0 {
+        if Sys.wait(s.watcher.child.handle,0) != 0 { return false }
+        let code = 1u32
+        let _ = Sys.status(s.watcher.child.handle,mut code)
+        stop(mut s.watcher.child)
+        let i = s.watcher.id
+        if i >= s.prefs.channels.len() { return false }
+        let log = tail("${s.root}\\channels.log")
+        if !s.watcher.latest && !s.prefs.channels[i].enabled { return true }
+        if !s.watcher.checking_live {
+            if code != 0 {
+                s.prefs.channels[i].result = "Controllo fallito"
+                notice(mut s,"Verifica il canale e la connessione")
+            } else {
+                s.watcher.listing = move log
+                let latest = s.watcher.latest
+                start_scan(mut s,i,latest,true)
+            }
+        } else {
+            // A network failure is not proof that the broadcast has ended.
+            let offline = log.contains("is not live") || log.contains("is offline") || log.contains("not currently live") || log.trim() == "False"
+            let live = log.trim() == "True"
+            if !offline && !live {
+                s.prefs.channels[i].result = "Stato live sconosciuto"
+                notice(mut s,"Impossibile verificare lo stato della diretta")
+            } else { apply_scan(mut s,i,live) }
+        }
+        persist(mut s)
+        return true
+    }
+    if s.prefs.paused || s.save_error { return false }
+    if Win.clock() >= s.watcher.next { schedule_channels(mut s) }
+    if s.watcher.queue.is_empty() { return false }
+    let .Ok(i) = try s.watcher.queue.remove(0) else { return false }
+    if i < s.prefs.channels.len() && s.prefs.channels[i].enabled { start_scan(mut s,i,false,false) }
+    true
+}

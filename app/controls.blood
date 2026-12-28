@@ -1,0 +1,112 @@
+namespace app
+
+@repr(C)
+@derive(Copy)
+priv struct Browse {
+    priv owner: u64
+    priv root: u64 = 0
+    priv display: u64
+    priv title: u64
+    priv flags: u64 = 0x51
+    priv callback: u64 = 0
+    priv user: u64 = 0
+    priv image: u64 = 0
+}
+priv shareable extern service Ui {
+    fn set_text(hwnd: u64, @ptr text: [u16]) -> i32 = "SetWindowTextW";
+    fn read_text(hwnd: u64, @ptr mut text: [u16], cap: i32) -> i32 = "GetWindowTextW";
+    fn len(hwnd: u64) -> i32 = "GetWindowTextLengthW";
+    fn send(hwnd: u64, msg: u32, wp: u64, lp: u64) -> u64 = "SendMessageW";
+    fn focus(hwnd: u64) -> u64 = "SetFocus";
+    fn focused() -> u64 = "GetFocus";
+    fn bk(dc: u64, col: u32) -> u32 = "SetBkColor";
+    fn popup() -> u64 = "CreatePopupMenu";
+    fn item(h: u64, flags: u32, id: u64, @ptr label: [u16]) -> i32 = "AppendMenuW";
+    fn mouse(mut point: FramePoint) -> i32 = "GetCursorPos";
+    fn track(h: u64, flags: u32, x: i32, y: i32, reserved: i32, hwnd: u64, rect: u64) -> u32 = "TrackPopupMenu";
+    fn destroy(h: u64) -> i32 = "DestroyMenu";
+    fn accept(hwnd: u64, on: i32) = "DragAcceptFiles";
+    fn drop(h: u64, idx: u32, @ptr mut file: [u16], n: u32) -> u32 = "DragQueryFileW";
+    fn finish(h: u64) = "DragFinish";
+    fn com(reserved: u64, kind: u32) -> i32 = "CoInitializeEx";
+    fn end_com() = "CoUninitialize";
+    fn browse(mut data: Browse) -> u64 = "SHBrowseForFolderW";
+    fn folder(id: u64, @ptr mut path: [u16]) -> i32 = "SHGetPathFromIDListW";
+    fn free(p: u64) = "CoTaskMemFree";
+    fn listen(hwnd: u64) -> i32 = "AddClipboardFormatListener";
+    fn unlisten(hwnd: u64) -> i32 = "RemoveClipboardFormatListener";
+    fn hotkey(hwnd: u64, id: i32, mods: u32, key: u32) -> i32 = "RegisterHotKey";
+    fn unkey(hwnd: u64, id: i32) -> i32 = "UnregisterHotKey";
+    fn find(@ptr name: [u16], title: u64) -> u64 = "FindWindowW";
+}
+priv fn read_input(edit: u64) -> str needs { Ui } {
+    let n = Ui.len(edit)
+    if n < 1 || n > 8192 { return "" }
+    let text = Vec.filled<u16>(n.to_u64()+1,0)
+    let buf = text.slice_mut(0,n.to_u64()+1)
+    let got = Ui.read_text(edit,mut buf,n+1)
+    if got <= 0 { return "" }
+    std.utf16.utf16_to_utf8_strict(text[0..got.to_u64()]) ?? ""
+}
+priv fn make_input(hwnd: u64, id: u64) -> u64 needs { Win, Ui } {
+    let class_buf: [u16;16] = [0u16;16]
+    let name = Win.address(mut class_buf[0..16],wide("EDIT").view_of(),16)
+    let edit = Win.create(0,name,wide("").view_of(),0x40010080,0,0,0,0,hwnd,id,Win.instance(0),0)
+    let _ = Ui.send(edit,0xc5,8192,0)
+    edit
+}
+priv fn choose_file(hwnd: u64, caption: str) -> str needs { Win, ClipboardApi } {
+    let ptr = ClipboardApi.alloc(0x40,65536)
+    if ptr == 0 { return "" }
+    defer { let _ = ClipboardApi.free(ptr) }
+    let name: [u16;80] = [0u16;80]
+    let title = Win.address(mut name[0..80],wide(caption).view_of(),80)
+    let dialog = FileDialog { owner: hwnd, file: ptr, title }
+    if Win.file_dialog(mut dialog) == 0 { return "" }
+    let dest = Vec.filled<u16>(32768,0)
+    let buf = dest.slice_mut(0,32768)
+    let _ = ClipboardApi.read(mut buf,ptr,65536)
+    let n = 0u64
+    while n < 32768 && dest[n] != 0 { n += 1 }
+    std.utf16.utf16_to_utf8_strict(dest[0..n]) ?? ""
+}
+priv fn choose_folder(hwnd: u64) -> str needs { Ui, Win, ClipboardApi } {
+    let display = ClipboardApi.alloc(0x40,2048)
+    if display == 0 { return "" }
+    defer { let _ = ClipboardApi.free(display) }
+    let name: [u16;80] = [0u16;80]
+    let title = Win.address(mut name[0..80],wide("Scegli una cartella").view_of(),80)
+    let b = Browse { owner: hwnd, display, title }
+    let item = Ui.browse(mut b)
+    if item == 0 { return "" }
+    defer Ui.free(item)
+    let path: [u16;512] = [0u16;512]
+    if Ui.folder(item,mut path[0..512]) == 0 { return "" }
+    let n = 0u64
+    while n < 512 && path[n] != 0 { n += 1 }
+    std.utf16.utf16_to_utf8_strict(path[0..n]) ?? ""
+}
+priv fn select_menu(hwnd: u64, labels: Vec<str>, current: str) -> u64 needs { Ui, Win } {
+    let h = Ui.popup()
+    if h == 0 { return 0 }
+    defer { let _ = Ui.destroy(h) }
+    for i in 0..labels.len() {
+        let flags = if labels[i] == "-" { 0x800u32 } else if labels[i] == current { 8u32 } else { 0u32 }
+        let _ = Ui.item(h,flags,i+1,wide(labels[i]).view_of())
+    }
+    let pt = FramePoint { x: 0, y: 0 }
+    let _ = Ui.mouse(mut pt)
+    let _ = Win.focus(hwnd)
+    let result = Ui.track(h,0x102,pt.x,pt.y,0,hwnd,0)
+    let _ = Win.post(hwnd,0,0,0)
+    result.to_u64()
+}
+priv fn open_dir(hwnd: u64, p: str) needs { Win, Sys } {
+    if !exists(p) || (Sys.attrs(wide(p).view_of()) & 16) == 0 { return }
+    let _ = Win.launch(hwnd,0,wide(p).view_of(),0,0,1)
+}
+priv fn pick(hwnd: u64, choices: Vec<str>, current: str) -> str needs { Win, Ui } {
+    let selected = select_menu(hwnd,choices,current)
+    if selected == 0 || selected > choices.len() { return current.clone() }
+    choices[selected-1].clone()
+}

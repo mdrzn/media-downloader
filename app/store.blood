@@ -1,0 +1,276 @@
+namespace app
+
+@derive(std.Json)
+priv struct Channel {
+    priv platform: str = "twitch"
+    priv name: str = ""
+    priv audio: bool = false
+    priv transcribe: bool = true
+    priv folder: str = ""
+    priv enabled: bool = false
+    priv initialized: bool = false
+    priv seen: Vec<str> = []
+    priv result: str = ""
+}
+
+@derive(std.Json)
+priv struct Settings {
+    priv chapter_service: str = "Claude Code"
+    priv chapter_claude: str = "sonnet"
+    priv chapter_codex: str = ""
+    priv chapter_router: str = ""
+    priv chapter_custom: str = ""
+    priv chapter_url: str = ""
+    priv other_folder: str = ""
+    priv stream_folder: str = ""
+    priv work_folder: str = ""
+    priv audio_format: str = "mp3"
+    priv max_height: u64 = 0
+    priv parallel_downloads: u64 = 2
+    priv transcription_engine: str = "cohere_twitch"
+    priv cohere_language: str = "en"
+    priv language: str = "auto"
+    priv whisper_model: str = "large-v3-turbo"
+    priv transcribe_video: bool = true
+    priv transcribe_audio: bool = false
+    priv embed_subtitles: bool = true
+    priv cookies_file: str = ""
+    priv use_cookies: bool = false
+    priv notify_success: bool = true
+    priv check_minutes: u64 = 60
+    priv min_free_gb: u64 = 20
+    priv clipboard: bool = false
+    priv hotkey_on: bool = false
+    priv minimize_to_tray: bool = true
+    priv channels: Vec<Channel> = []
+    priv paused: bool = false
+    priv audio: bool = false
+}
+
+priv const DOWNLOAD: u64 = 0
+priv const EXTRACT: u64 = 1
+priv const SPEECH: u64 = 2
+priv const EMBED: u64 = 3
+priv const COMPLETE: u64 = 4
+priv const FAILED: u64 = 5
+priv const CANCELED: u64 = 6
+
+@derive(std.Json)
+priv struct Task {
+    priv id: u64
+    priv source: str
+    priv title: str
+    priv dir: str
+    priv target: str
+    priv file: str = ""
+    priv publish_name: str = ""
+    priv srt: str = ""
+    priv media: str = ""
+    priv channel: bool = false
+    priv chapters: bool = false
+    priv provider: str = ""
+    priv model: str = ""
+    priv endpoint: str = ""
+    priv local: bool = false
+    priv audio: bool = false
+    priv subtitles: bool = false
+    priv embed: bool = false
+    priv cohere: bool = false
+    priv lang: str = ""
+    priv format: str = ""
+    priv quality: u64 = 0
+    priv phase: u64 = 0
+    priv retry: u64 = 0
+    priv detail: str = ""
+    priv pct: u64 = 0
+}
+@derive(Copy)
+priv struct Running {
+    priv id: u64
+    priv process: Child
+}
+priv struct Watcher {
+    priv id: u64 = 0
+    priv child: Child = Child {}
+    priv queue: Vec<u64> = []
+    priv next: u64 = 0
+    priv latest: bool = false
+    priv checking_live: bool = false
+    priv listing: str = ""
+}
+priv struct Screen {
+    priv root: str
+    priv tools: str
+    priv exe: str
+    priv prefs: Settings
+    priv tasks: Vec<Task> = []
+    priv running: Vec<Running> = []
+    priv watcher: Watcher = Watcher {}
+    priv page: u64 = 0
+    priv offset: u64 = 0
+    priv hover: u64 = 0
+    priv pressed: u64 = 0
+    priv notice: str = ""
+    priv expires: u64 = 0
+    priv edit: u64 = 0
+    priv curl: str = ""
+    priv catalog_job: Child = Child {}
+    priv catalog: Vec<str> = []
+    priv service: str = "Claude Code"
+    priv model_edit: u64 = 0
+    priv url_edit: u64 = 0
+    priv key_edit: u64 = 0
+    priv channel_edit: u64 = 0
+    priv tray: bool = false
+    priv quit: bool = false
+    priv copied: str = ""
+    priv tick: u64 = 0
+    priv save_error: bool = false
+    priv available: bool = false
+    priv whisper_ok: bool = false
+    priv cohere_ok: bool = false
+    priv max_offset: u64 = 0
+    priv scroll_top: i32 = 0
+    priv scroll_end: i32 = 0
+    priv thumb_y: i32 = 0
+    priv thumb_h: i32 = 0
+    priv grip: i32 = 0
+    priv dragging: bool = false
+}
+priv fn notice(mut s: Screen, msg: str) needs { Win } {
+    s.notice = msg.clone()
+    s.expires = Win.clock()+4600
+}
+priv fn work_path(dir: str, key: u64) -> str { "$dir\\md-$key" }
+priv fn format_name(p: Settings) -> str {
+    if p.audio {
+        if p.audio_format == "best" { return "Originale" }
+        return std.text.ascii_upper_str(p.audio_format)
+    }
+    if p.max_height == 0 { "Migliore" } else { "${p.max_height}p" }
+}
+priv fn engine(p: Settings) -> str {
+    if p.transcription_engine == "cohere" { "Cohere 2B" }
+    else if p.transcription_engine == "cohere_twitch" { "Cohere su Twitch" }
+    else { "Whisper" }
+}
+priv fn engine_tools() -> str needs { std.sys.Env, Sys } {
+    let dir = std.sys.Env.var("LOCALAPPDATA") ?? ""
+    let current = "$dir\\MediaDownloaderBlood\\tools"
+    let legacy = "$dir\\MediaDownloader\\tools"
+    if exists("$current\\yt-dlp.exe") || !exists("$legacy\\yt-dlp.exe") { current } else { legacy }
+}
+priv fn store_dir() -> str needs { std.sys.Env } {
+    let dir = std.sys.Env.var("APPDATA") ?? ""
+    "$dir\\MediaDownloaderBlood"
+}
+priv fn read_settings(text: str) -> Settings {
+    let .Ok(config) = try std.json.decode<Settings>(text) else { return Settings {} }
+    config
+}
+priv fn restore(root: str) -> Screen needs { std.sys.Env, std.sys.Fs, Sys } {
+    let home = std.sys.Env.var("USERPROFILE") ?? ""
+    let appdata = std.sys.Env.var("APPDATA") ?? ""
+    let temp = std.sys.Env.var("TEMP") ?? root
+    let tools = engine_tools()
+    let fresh = !exists("$root\\config.json")
+    let raw = if fresh { load("$appdata\\MediaDownloader\\config.json") } else { load("$root\\config.json") }
+    let p = read_settings(raw)
+    if fresh {
+        p.use_cookies = false
+        p.clipboard = false
+        p.hotkey_on = false
+        p.paused = false
+        for i in 0..p.channels.len() { p.channels[i].enabled = false }
+    }
+    if p.other_folder == "" { p.other_folder = "$home\\Downloads" }
+    if p.stream_folder == "" { p.stream_folder = "$home\\Videos\\Streaming" }
+    if fresh && p.work_folder != "" { p.work_folder = "${p.work_folder}-Blood" }
+    if p.work_folder == "" { p.work_folder = "$temp\\MediaDownloaderBlood" }
+    p.parallel_downloads = std.num.max(1u64,std.num.min(6u64,p.parallel_downloads))
+    p.check_minutes = std.num.max(5u64,std.num.min(1440u64,p.check_minutes))
+    let s = Screen { root: root.clone(), tools: tools.clone(), exe: path_of_exe(), prefs: move p }
+    let system = std.sys.Env.var("SystemRoot") ?? "C:\\Windows"
+    s.curl = "$system\\System32\\curl.exe"
+    s.available = exists("$tools\\yt-dlp.exe") && exists("$tools\\ffmpeg.exe") && exists("$tools\\ffprobe.exe")
+    s.whisper_ok = exists("$tools\\whisper\\whisper-cli.exe") && exists("$tools\\models\\ggml-${s.prefs.whisper_model}.bin")
+    s.cohere_ok = exists("$tools\\cohere-0.6.0-cu12\\transcribe.dll") && exists("$tools\\models\\cohere-transcribe-2.0-F16.gguf")
+    if fresh {
+        if !s.whisper_ok && !s.cohere_ok { s.prefs.transcribe_video = false; s.prefs.transcribe_audio = false }
+        else if !s.whisper_ok { s.prefs.transcription_engine = "cohere" }
+        else if !s.cohere_ok { s.prefs.transcription_engine = "whisper" }
+    }
+    if exists("$root\\queue.json") {
+        if (try std.json.decode<Vec<Task>>(load("$root\\queue.json"))) is .Ok(tasks) {
+            s.tasks = move tasks
+        } else { s.save_error = true }
+    }
+    s
+}
+priv fn persist(mut s: Screen) needs { Sys, std.sys.Fs } {
+    if s.save_error { return }
+    if !save("${s.root}\\config.json",std.json.encode(s.prefs)) || !save("${s.root}\\queue.json",std.json.encode(s.tasks)) {
+        s.save_error = true
+    }
+}
+priv fn valid_url(url: str) -> bool {
+    if url.len() > 8192 || url.contains(" ") || url.contains("\n") || url.contains("\r") || url.contains("\"") || url.contains("\0") { return false }
+    let p = std.text.ascii_lower_str(url)
+    let off = if p.starts_with("https://") { 8u64 } else if p.starts_with("http://") { 7u64 } else { return false }
+    if p.len() <= off { return false }
+    let host = std.text.split(p[off..p.len()].clone(),"/")[0].clone()
+    host != "" && !host.contains("@") && !host.contains("\\")
+}
+priv fn platform(url: str) -> str {
+    if !valid_url(url) { return "" }
+    let host = std.text.split(std.text.ascii_lower_str(url),"/")[2].clone()
+    if host == "twitch.tv" || host.ends_with(".twitch.tv") { return "twitch" }
+    if host == "kick.com" || host.ends_with(".kick.com") { return "kick" }
+    ""
+}
+priv fn twitch_file(file: str) -> bool {
+    let name = std.text.ascii_lower_str(stem(base_name(file)))
+    let pos = std.text.rfind(name,"[v") ?? return false
+    if !name.ends_with("]") || name.len() <= pos+3 { return false }
+    name.skip_bytes(pos+2,std.text.is_ascii_digit) == name.len()-1
+}
+priv fn supports_embed(path: str) -> bool {
+    let p = std.text.ascii_lower_str(path)
+    p.ends_with(".mp4") || p.ends_with(".mkv") || p.ends_with(".mov") || p.ends_with(".m4v")
+}
+priv fn add_task(mut s: Screen, source: str, local: bool, audio: bool, subs: bool) -> bool needs { Sys, Win, std.sys.Fs } {
+    if (!local && !valid_url(source)) || (local && (!exists(source) || (Sys.attrs(wide(source).view_of()) & 16) != 0)) {
+        notice(mut s,if local { "File non disponibile" } else { "Inserisci un link HTTP o HTTPS valido" })
+        return false
+    }
+    for job in s.tasks {
+        if job.phase < COMPLETE && job.source == source && job.audio == audio {
+            notice(mut s,"Elemento già in coda")
+            return false
+        }
+    }
+    let id = now()
+    let site = platform(source)
+    let p = s.prefs
+    let cohere = p.transcription_engine == "cohere" || (p.transcription_engine == "cohere_twitch" && (site == "twitch" || (local && twitch_file(source))))
+    if s.edit != 0 && !s.available {
+        notice(mut s,"Chiudi l’app e avvia Setup.cmd per installare gli strumenti")
+        return false
+    }
+    if s.edit != 0 && subs && ((cohere && !s.cohere_ok) || (!cohere && !s.whisper_ok)) {
+        notice(mut s,if cohere { "Installa Cohere con Setup.cmd o scegli Whisper" } else { "Installa Whisper con Setup.cmd o scegli Cohere" })
+        return false
+    }
+    let target = if local { parent(source) } else if site == "" { p.other_folder.clone() } else { p.stream_folder.clone() }
+    let task = Task {
+        id, source: source.clone(), title: if local { base_name(source) } else { source.clone() },
+        dir: work_path(p.work_folder,id), target: move target, local, audio, subtitles: subs, cohere,
+        lang: if cohere { p.cohere_language.clone() } else { p.language.clone() },
+        embed: p.embed_subtitles && !audio, format: p.audio_format.clone(), quality: p.max_height,
+        file: if local { source.clone() } else { "" }, phase: if local { EXTRACT } else { DOWNLOAD }
+    }
+    s.tasks.push(move task)
+    s.offset = 0
+    persist(mut s)
+    true
+}

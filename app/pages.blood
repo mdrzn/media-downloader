@@ -1,0 +1,208 @@
+namespace app
+
+priv fn scroll_count(mut s: Screen, n: u64, height: i32, size: i32) -> u64 {
+    let count = std.num.max(1i32,height/size).to_u64()
+    s.max_offset = n-std.num.min(n,count)
+    s.offset = std.num.min(s.offset,s.max_offset)
+    std.num.min(count,n)
+}
+priv fn list_scroll(c: Canvas, mut s: Screen, start: i32, height: i32, count: u64) needs { Win } {
+    if s.max_offset == 0 { return }
+    let h = std.num.max(24i32,height*count.to_i32()/(count+s.max_offset).to_i32())
+    let y = start+(height-h)*s.offset.to_i32()/s.max_offset.to_i32()
+    s.scroll_top = start
+    s.scroll_end = start+height
+    s.thumb_y = y
+    s.thumb_h = h
+    tile(c,c.w-13,y,5,h,2,if s.dragging || s.hover == 97 { MINT } else { 0x405063u32 })
+}
+priv fn jobs_page(c: Canvas, mut s: Screen, mut hits: Vec<Hit>, x: i32, w: i32) needs { Win, Ui } {
+    let archive = s.page == 1
+    let y = if archive { 144i32 } else { 368i32 }
+    let pending: Vec<u64> = []
+    let finished: Vec<u64> = []
+    for i in 0..s.tasks.len() {
+        if s.tasks[i].phase < COMPLETE { pending.push(i) }
+        let k = s.tasks.len()-1-i
+        if s.tasks[k].phase >= COMPLETE { finished.push(k) }
+    }
+    let n = pending.len()
+    if archive {
+        label(c,x,70,w-170,40,"Cronologia",3,PAPER,0)
+        if !finished.is_empty() { action(c,s,mut hits,40,x+w-151,72,151,36,"Pulisci elenco",0xe74d,false) }
+        hairline(c,x,133,w,EDGE)
+    } else {
+        composer(c,s,mut hits,x,w)
+        label(c,x,317,61,36,"Coda",4,PAPER,0)
+        label(c,x+59,318,w-220,36,if n > 0 { "$n in elenco" } else { "" },6,MUTED,0)
+        let paused = s.prefs.paused
+        if paused || n > 0 {
+            let col = if s.hover == 39 { MINT } else if paused { AMBER } else { SOFT }
+            symbol(c,14,x+w-143,319,19,34,if paused { 0xe768u16 } else { 0xe769u16 },col)
+            label(c,x+w-122,319,121,34,if paused { "Riprendi la coda" } else { "Sospendi la coda" },8,col,2)
+            target(mut hits,39,x+w-152,317,152,36)
+        }
+        hairline(c,x,362,w,EDGE)
+    }
+    if !archive && !finished.is_empty() && n == 0 && !s.prefs.paused {
+        let last = s.tasks[finished[0]]
+        let col = if last.phase == FAILED { RED } else if last.phase == CANCELED { MUTED } else { MINT }
+        label(c,x+66,318,w-235,36,"${phase_text(last)}  ·  ${last.title}",6,col,0)
+        label(c,x+w-151,318,129,36,"Cronologia",8,if s.hover == 11 { MINT } else { SOFT },2)
+        symbol(c,14,x+w-16,318,16,36,0xe76c,MUTED)
+        target(mut hits,11,x+w-154,318,154,36)
+    }
+    let rows = if archive { finished } else { pending }
+    if rows.is_empty() {
+        s.max_offset = 0
+        let center = y+(c.h-y)/2-36
+        empty_art(c,x,center,w)
+        let title = if archive { "Cronologia vuota" } else if s.prefs.paused { "Coda sospesa" } else { "Nessun download in coda" }
+        label(c,x,center+46,w,29,title,4,PAPER,1)
+        let hint = if archive { "I lavori conclusi e gli eventuali errori appariranno qui." } else { "Incolla un link con Ctrl + V o trascina qui un file da trascrivere." }
+        label(c,x,center+79,w,21,hint,0,MUTED,1)
+        return
+    }
+    let count = scroll_count(mut s,rows.len(),c.h-y-10,81)
+    for k in 0..count {
+        let i = rows[k+s.offset]
+        let j = s.tasks[i]
+        let id = 1000+i*3
+        let pos = y+k.to_i32()*81
+        let running = active(s,j.id)
+        let col = if j.phase == FAILED { RED } else if j.phase == CANCELED { FAINT } else if j.phase == COMPLETE { MINT } else if !running { MUTED } else if j.phase == DOWNLOAD { ICE } else { LILAC }
+        if s.hover >= id && s.hover <= id+2 { tile(c,x,pos+4,w,73,9,PANEL) }
+        tile(c,x+10,pos+18,42,42,10,tint(BG,col,13))
+        glyph(c,x+10,pos+18,42,42,if j.phase == FAILED { 0xe7bau16 } else if j.audio { 0xe8d6u16 } else if j.local { 0xe8a5u16 } else { 0xe714u16 },col)
+        label(c,x+67,pos+10,w-192,27,j.title,1,PAPER,0)
+        let note = if j.detail != "" { j.detail.clone() } else if j.local && j.srt != "" { j.srt.clone() } else { j.target.clone() }
+        label(c,x+67,pos+37,w-142,22,note,6,MUTED,0)
+        label(c,x+w-202,pos+10,147,27,if !archive && !running { "In attesa" } else { phase_text(j) },2,col,2)
+        if running {
+            tile(c,x+67,pos+66,w-124,3,1,EDGE)
+            if j.pct > 0 { tile(c,x+67,pos+66,(w-124)*j.pct.to_i32()/100,3,1,col) }
+            else {
+                let offset = (s.tick/10%((w-188).to_u64())).to_i32()
+                tile(c,x+67+offset,pos+66,64,3,1,col)
+            }
+        }
+        target(mut hits,id,x,pos,w,80)
+        if s.hover == id+1 { tile(c,x+w-42,pos+23,32,32,7,HOVER) }
+        glyph(c,x+w-42,pos+23,32,32,if archive { 0xe712u16 } else { 0xe8bbu16 },SOFT)
+        target(mut hits,id+1,x+w-42,pos+23,32,32)
+        hairline(c,x,pos+80,w,EDGE)
+    }
+    list_scroll(c,mut s,y,c.h-y-10,count)
+}
+priv fn channel_url(ch: Channel) -> str {
+    if ch.platform == "kick" { "https://kick.com/${ch.name}" } else { "https://www.twitch.tv/${ch.name}" }
+}
+priv fn channels_page(c: Canvas, mut s: Screen, mut hits: Vec<Hit>, x: i32, w: i32) needs { Win, Ui } {
+    label(c,x,70,w-185,40,"Canali",3,PAPER,0)
+    action(c,s,mut hits,60,x+w-162,72,162,36,if s.watcher.child.handle == 0 { "Controlla ora" } else { "Controllo…" },0xe72c,false)
+    input_field(c,s,mut hits,x,137,w-150,true)
+    action(c,s,mut hits,61,x+w-138,137,138,46,"Aggiungi",0xe710,true)
+    label(c,x,201,w,22,"Il primo controllo registra i VOD esistenti. I controlli successivi scaricano solo quelli nuovi.",6,MUTED,0)
+    label(c,x,240,w-200,36,"Canali seguiti",4,PAPER,0)
+    dropdown(c,s,mut hits,62,x+w-151,241,151,"Ogni ${s.prefs.check_minutes} min")
+    hairline(c,x,289,w,EDGE)
+    let n = s.prefs.channels.len()
+    let count = scroll_count(mut s,n,c.h-306,79)
+    if n == 0 { label(c,x,342,w,32,"Aggiungi un canale Twitch o Kick per iniziare.",0,MUTED,1) }
+    for k in 0..count {
+        let i = k+s.offset
+        let item = s.prefs.channels[i]
+        let y = 295+k.to_i32()*79
+        let col = if item.platform == "kick" { MINT } else { LILAC }
+        let id = 500+i*3
+        tile(c,x,y+15,42,42,12,tint(BG,col,13))
+        label(c,x,y+15,42,42,if item.platform == "kick" { "K" } else { "T" },4,col,1)
+        label(c,x+58,y+10,w-189,25,item.name,1,PAPER,0)
+        let mode = if item.audio { "Audio" } else { "Video" }
+        let srt = if item.transcribe { " + SRT" } else { "" }
+        let detail = if !item.enabled { "Monitoraggio disattivato" } else if item.result == "" { "In attesa del controllo" } else { item.result.clone() }
+        label(c,x+58,y+35,w-189,25,"${item.platform}   /   $mode$srt   /   $detail",6,MUTED,0)
+        toggle(c,s,mut hits,id,x+w-101,y+26,item.enabled)
+        if s.hover == id+1 { tile(c,x+w-38,y+19,34,34,7,HOVER) }
+        glyph(c,x+w-38,y+19,34,34,0xe712,PAPER)
+        target(mut hits,id+1,x+w-38,y+19,34,34)
+        hairline(c,x,y+77,w,EDGE)
+    }
+    list_scroll(c,mut s,295,c.h-306,count)
+}
+priv fn preferences_page(c: Canvas, mut s: Screen, mut hits: Vec<Hit>, x: i32, w: i32) needs { Win } {
+    label(c,x,70,w-160,40,"Impostazioni",3,PAPER,0)
+    action(c,s,mut hits,14,x+w-305,73,132,36,"Capitoli",0xe8fd,false)
+    action(c,s,mut hits,96,x+w-159,73,159,36,"Dati dell’app",0xe8b7,false)
+    let p = s.prefs
+    let labels = ["Download","Streaming","Cartella di lavoro","Motore di trascrizione","Lingua di Cohere","Lingua di Whisper",
+        "Incorpora sottotitoli (copia per i file locali)","Download simultanei","Avvisa quando copio un link","Scorciatoia globale   Ctrl + Alt + D","Notifica al termine","Chiudi nell’area di notifica","Strumenti locali","File cookies.txt","Usa cookie per i download"]
+    let vals = [p.other_folder.clone(),p.stream_folder.clone(),p.work_folder.clone(),engine(p),p.cohere_language.clone(),p.language.clone(),
+        "","${p.parallel_downloads}","","","","",s.tools.clone(),if p.cookies_file == "" { "Seleziona…" } else { base_name(p.cookies_file) },""]
+    let states = [p.embed_subtitles,p.notify_success,p.clipboard,p.hotkey_on,p.notify_success,p.minimize_to_tray,false,false,p.use_cookies]
+    let count = scroll_count(mut s,labels.len(),c.h-157,52)
+    let h = count.to_i32()*52+6
+    card(c,x,132,w,h,12,PANEL,EDGE)
+    for k in 0..count {
+        let i = k+s.offset
+        let y = 135+k.to_i32()*52
+        let id = 70+i
+        if k != 0 { hairline(c,x+17,y,w-34,EDGE) }
+        let folder = i < 3 || i == 12 || i == 13
+        if folder && s.hover == id { tile(c,x+5,y+3,w-10,46,8,HOVER) }
+        label(c,x+19,y,if folder { 164i32 } else { w-235 },52,labels[i],0,PAPER,0)
+        if folder {
+            label(c,x+187,y,w-252,52,vals[i],6,SOFT,2)
+            glyph(c,x+w-49,y,39,52,0xe8b7,MINT)
+            target(mut hits,id,x+5,y+2,w-10,48)
+        } else if i >= 6 && i != 7 {
+            toggle(c,s,mut hits,id,x+w-57,y+16,states[i-6])
+            target(mut hits,id,x+5,y+2,w-10,48)
+        } else { dropdown(c,s,mut hits,id,x+w-211,y+9,192,vals[i]) }
+    }
+    list_scroll(c,mut s,133,h,count)
+    if s.max_offset > 0 { label(c,x,c.h-30,w,20,"Scorri per altre opzioni",11,MUTED,2) }
+}
+priv fn paint(hwnd: u64, mut s: Screen, mut frame: Surface) -> Vec<Hit> needs { Win, Ui, FrameApi } {
+    let b = Box {}
+    let _ = Win.size(hwnd,mut b)
+    if b.r <= 0 || b.b <= 0 { return [] }
+    let dest = Win.get_dc(hwnd)
+    if dest == 0 { return [] }
+    defer { let _ = Win.release(hwnd,dest) }
+    let dpi = ui_scale(hwnd,b)
+    if !surface_for(mut frame,hwnd,dest,b,dpi) { return [] }
+    let width = (b.r*96+dpi-1)/dpi
+    let height = (b.b*96+dpi-1)/dpi
+    let c = Canvas { full: width, maximized: frame_maximized(hwnd), g: frame.gfx, dc: frame.dc, dpi, w: width, h: height }
+    if frame.fonts.is_empty() { load_fonts(mut c); frame.fonts = c.fonts.clone() } else { c.fonts = frame.fonts.clone() }
+    let hits: Vec<Hit> = []
+    fill(c,0,0,c.w,c.h,BG)
+    header(c,s,mut hits)
+    let w = c.w-LEFT-32
+    if s.page != 0 { let _ = Win.show(s.edit,0) }
+    if s.page != 2 { let _ = Win.show(s.channel_edit,0) }
+    if s.page != 4 {
+        let _ = Win.show(s.model_edit,0)
+        let _ = Win.show(s.key_edit,0)
+    } else {
+        s.max_offset = 0
+        if !api_target(s.service) { let _ = Win.show(s.key_edit,0) }
+        chapter_page(c,s,mut hits,LEFT,w)
+    }
+    if s.page != 4 || s.service != "API compatibile" { let _ = Win.show(s.url_edit,0) }
+    if s.page == 0 || s.page == 1 { jobs_page(c,mut s,mut hits,LEFT,w) }
+    if s.page == 2 { channels_page(c,mut s,mut hits,LEFT,w) }
+    if s.page == 3 { preferences_page(c,mut s,mut hits,LEFT,w) }
+    if s.max_offset > 0 { target(mut hits,97,c.w-21,s.scroll_top,21,s.scroll_end-s.scroll_top) }
+    if s.notice != "" || s.save_error {
+        let message = if s.save_error { "Salvataggio non riuscito. Controlla la cartella dei dati." } else { s.notice.clone() }
+        let len = std.num.min(measure(c,message,8)+44,w)
+        let px = LEFT+(w-len)/2
+        card(c,px,c.h-62,len,42,10,0x2a3641,0x415767)
+        label(c,px+12,c.h-62,len-24,42,message,8,PAPER,1)
+    }
+    let _ = Win.set_buffer(hwnd,-21,frame.dc)
+    let _ = Win.blit(dest,0,0,b.r,b.b,frame.dc,0,0,0x00cc0020)
+    hits
+}

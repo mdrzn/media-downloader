@@ -1,0 +1,271 @@
+namespace app
+
+@c_fn("media_proc")
+pub fn media_proc(hwnd: u64, kind: u32, wp: u64, lp: u64) -> u64 {
+    provide { Win, FrameApi, Ui } {
+        if frame_proc(hwnd,kind,wp,lp) is .Some(value) { return value }
+        if kind == 2 { Win.quit(0); return 0 }
+        if kind == 16 { let _ = Win.post(hwnd,0x8004,0,0); return 0 }
+        if kind == 0x133 {
+            let _ = Win.ink(wp,rgb(PAPER))
+            let _ = Ui.bk(wp,rgb(INPUT))
+            let _ = Win.brush(wp,rgb(INPUT))
+            return Win.stock(18)
+        }
+        if kind == 0x317 || kind == 0x318 || kind == 20 {
+            if wp != 0 { blit_frame(hwnd,wp) }
+            return 1
+        }
+        if kind == 0x232 || (kind == 5 && wp != 1) { let _ = Win.invalidate(hwnd,0,0) }
+        if kind == 0x111 && ((wp >> 16) == 0x100 || (wp >> 16) == 0x200 || (wp >> 16) == 0x300) {
+            let _ = Win.invalidate(hwnd,0,0)
+        }
+        if kind == 0x8001 || kind == 0x233 || kind == 0x31d || kind == 0x312 {
+            let _ = Win.post(hwnd,kind+0x1000,wp,lp)
+            return 0
+        }
+        Win.default_proc(hwnd,kind,wp,lp)
+    }
+}
+priv fn create_window(name: str) -> u64 needs { Win, FrameApi } {
+    let _ = Win.dpi_mode(-4)
+    let instance = Win.instance(0)
+    let buf: [u16;80] = [0u16;80]
+    let ptr = Win.address(mut buf[0..80],wide(name).view_of(),80)
+    let wc = WndClass { callback: Win.proc_addr().raw(), instance, cursor: Win.cursor(0,32512), icon: Win.icon(instance,1), name: ptr }
+    let id = Win.register(wc)
+    if id == 0 { return 0 }
+    let scale = Win.sys_dpi().to_i32()
+    let w = std.num.min(1100*scale/96,Win.metric(0)-36)
+    let h = std.num.min(780*scale/96,Win.metric(1)-86)
+    let hwnd = Win.create(0,id.to_u64(),wide("Media Downloader • Blood").view_of(),0x02cf0000,(Win.metric(0)-w)/2,(Win.metric(1)-h)/2,w,h,0,0,instance,0)
+    if hwnd != 0 {
+        let _ = Win.attr(hwnd,20,Word { value: 1 },4)
+        start_frame(hwnd)
+    }
+    hwnd
+}
+priv fn keyboard(mut s: Screen, hwnd: u64, msg: Msg) -> bool needs { Win, Ui, Sys, FrameApi, ClipboardApi, std.sys.Fs } {
+    let ctrl = Win.check_key(17) < 0
+    let key = msg.wp
+    let edit = if s.page == 2 { s.channel_edit } else { s.edit }
+    if ctrl && key >= 49 && key <= 53 { change_page(mut s,hwnd,key-49); return true }
+    if ctrl && key == 188 { change_page(mut s,hwnd,3); return true }
+    if ctrl && key == 79 { click(mut s,hwnd,32); return true }
+    if ctrl && key == 81 { s.quit = true; return true }
+    if ctrl && key == 76 { change_page(mut s,hwnd,0); edit_focus(s.edit); return true }
+    if s.page == 4 {
+        if key == 13 && (msg.lp & 0x40000000) == 0 { click(mut s,hwnd,116); return true }
+        if ctrl && key == 65 && msg.hwnd != hwnd { edit_focus(msg.hwnd); return true }
+        if key == 9 {
+            let focus = Ui.focused()
+            edit_focus(if focus == s.model_edit && s.service == "API compatibile" { s.url_edit }
+                else if (focus == s.model_edit || focus == s.url_edit) && api_target(s.service) { s.key_edit } else { s.model_edit })
+            return true
+        }
+    }
+    if key == 27 { let _ = Ui.focus(hwnd); return true }
+    if key == 13 && (s.page == 0 || s.page == 2) {
+        if (msg.lp & 0x40000000) == 0 { click(mut s,hwnd,if s.page == 2 { 61u64 } else { 33u64 }) }
+        return true
+    }
+    if ctrl && key == 86 && msg.hwnd == hwnd {
+        if s.page != 2 { change_page(mut s,hwnd,0) }
+        let _ = Ui.set_text(edit,wide(paste_query(hwnd)).view_of())
+        edit_focus(edit)
+        return true
+    }
+    if ctrl && key == 65 && msg.hwnd == edit { edit_focus(edit); return true }
+    if key == 38 || key == 40 || key == 33 || key == 34 {
+        let step = if key == 33 || key == 34 { 5u64 } else { 1u64 }
+        if key == 38 || key == 33 { s.offset -= std.num.min(step,s.offset) }
+        else { s.offset = std.num.min(s.max_offset,s.offset+step) }
+        return true
+    }
+    false
+}
+priv fn handle_input(mut s: Screen, hwnd: u64, m: Msg, hits: Vec<Hit>, dpi: i32) -> bool needs { Win, Ui, Sys, FrameApi, ClipboardApi, std.sys.Fs } {
+    let kind = m.kind
+    if kind == 0x100 && keyboard(mut s,hwnd,m) { return true }
+    if kind == 0x20a {
+        if frame_coord(m.wp >> 16) > 0 { s.offset -= std.num.min(1u64,s.offset) }
+        else { s.offset = std.num.min(s.max_offset,s.offset+1) }
+        return true
+    }
+    if m.hwnd == hwnd {
+        if kind == 0x8004 { click(mut s,hwnd,3); return true }
+        if kind == 0x8006 { receive_command(mut s,hwnd,m.wp); return true }
+        if kind == 0x8005 { reveal(hwnd); return true }
+        if kind == 0x9001 {
+            if m.lp == 0x202 || m.lp == 0x203 { reveal(hwnd) }
+            if m.lp == 0x405 && s.copied != "" {
+                reveal(hwnd)
+                change_page(mut s,hwnd,0)
+                let _ = Ui.set_text(s.edit,wide(s.copied).view_of())
+            }
+            if m.lp == 0x205 {
+                let item = select_menu(hwnd,["Apri Media Downloader","Trascrivi file…",if s.prefs.paused { "Riprendi la coda" } else { "Sospendi la coda" },"Impostazioni","-","Esci"],"")
+                if item == 1 || item == 2 || item == 4 { reveal(hwnd) }
+                if item == 2 { click(mut s,hwnd,32) }
+                if item == 3 { click(mut s,hwnd,39) }
+                if item == 4 { change_page(mut s,hwnd,3) }
+                if item == 6 { s.quit = true }
+            }
+            return true
+        }
+        if kind == 0x131d && s.prefs.clipboard {
+            let value = paste_query(hwnd)
+            if value != s.copied && valid_url(value) {
+                s.copied = move value
+                if s.tray { let _ = tray(hwnd,1,"Link copiato. Apri per scegliere il formato.") }
+            }
+            return false
+        }
+        if kind == 0x1312 {
+            reveal(hwnd)
+            change_page(mut s,hwnd,0)
+            let _ = Ui.set_text(s.edit,wide(paste_query(hwnd)).view_of())
+            edit_focus(s.edit)
+            return true
+        }
+        if kind == 0x1233 {
+            let file: [u16;4096] = [0u16;4096]
+            let n = Ui.drop(m.wp,0xffffffff,mut file[0..4096],4096)
+            for i in 0u32..std.num.min(n,100u32) {
+                let len = Ui.drop(m.wp,i,mut file[0..4096],4096).to_u64()
+                if len > 0 && len < 4096 { request_file(mut s,hwnd,std.utf16.utf16_to_utf8_strict(file[0..len]) ?? "") }
+            }
+            Ui.finish(m.wp)
+            return true
+        }
+        if kind == 0x2a3 && !s.dragging { s.hover = 0; s.pressed = 0; return true }
+        if kind == 0x200 || kind == 0x201 || kind == 0x202 {
+            let x = frame_coord(m.lp)*96/dpi
+            let y = frame_coord(m.lp >> 16)*96/dpi
+            let id = locate(hits,x,y)
+            if kind == 0x201 && id == 97 && s.max_offset > 0 {
+                s.grip = if y >= s.thumb_y && y < s.thumb_y+s.thumb_h { y-s.thumb_y } else { s.thumb_h/2 }
+                s.dragging = true
+                let _ = Win.capture(hwnd)
+            }
+            if s.dragging {
+                let range = std.num.max(1i32,s.scroll_end-s.scroll_top-s.thumb_h)
+                let travel = std.num.max(0i32,std.num.min(range,y-s.scroll_top-s.grip))
+                s.offset = (travel.to_u64()*s.max_offset+(range/2).to_u64())/range.to_u64()
+                if kind == 0x202 || (kind == 0x200 && (m.wp & 1) == 0) {
+                    let _ = Win.uncapture()
+                    s.dragging = false
+                    s.pressed = 0
+                }
+                return true
+            }
+            let old = s.hover
+            s.hover = id
+            if kind == 0x200 {
+                let track = MouseTrack { hwnd }
+                let _ = Win.watch(mut track)
+                let _ = Win.set_cursor(Win.cursor(0,if id == 0 { 32512u64 } else { 32649u64 }))
+                return old != id
+            }
+            if kind == 0x201 { s.pressed = id }
+            else {
+                if id == s.pressed { click(mut s,hwnd,id) }
+                s.pressed = 0
+            }
+            return true
+        }
+    }
+    let _ = Win.translate(m)
+    let _ = Win.dispatch(m)
+    false
+}
+priv fn gui(mut s: Screen, args: Vec<str>) -> u8 needs { Win, FrameApi, Ui, Sys, ClipboardApi, std.sys.Fs } {
+    let name = "MediaDownloaderBloodWindow"
+    let lock = Sys.mutex(0,0,wide("Local\\MediaDownloaderBlood-v1").view_of())
+    let duplicate = Sys.last_error() == 183
+    if lock == 0 { return 7 }
+    defer { let _ = Sys.close(lock) }
+    if duplicate {
+        let hwnd = Ui.find(wide(name).view_of(),0)
+        return forward(hwnd,s.root,args)
+    }
+    if args.len() == 1 && args[0] == "--quit" { return 0 }
+    let token = 0u64
+    if Win.gd_start(mut token,GdiInput {},0) != 0 { return 4 }
+    defer Win.gd_stop(token)
+    let com = Ui.com(0,2)
+    defer { if com >= 0 { Ui.end_com() } }
+    let hwnd = create_window(name)
+    if hwnd == 0 { return 2 }
+    s.edit = make_input(hwnd,201)
+    s.channel_edit = make_input(hwnd,202)
+    s.model_edit = make_input(hwnd,203)
+    s.url_edit = make_input(hwnd,204)
+    s.key_edit = make_input(hwnd,205)
+    let _ = Ui.send(s.key_edit,0xcc,0x2022,0)
+    let _ = Ui.send(s.key_edit,0xc5,1280,0)
+    if s.edit == 0 || s.channel_edit == 0 || s.model_edit == 0 || s.url_edit == 0 || s.key_edit == 0 { return 3 }
+    Ui.accept(hwnd,1)
+    s.tray = tray(hwnd,0,"")
+    if s.prefs.clipboard { s.prefs.clipboard = Ui.listen(hwnd) != 0 }
+    if s.prefs.hotkey_on { s.prefs.hotkey_on = Ui.hotkey(hwnd,1,0x4003,68) != 0 }
+    if !mkdir(s.root) { s.save_error = true }
+    for i in 0..s.tasks.len() {
+        let j = s.tasks[i]
+        let _ = Sys.rm(wide(jar(s.root,j.id)).view_of())
+        if j.chapters && j.phase < COMPLETE {
+            clear_chapter_files(chapter_dir(s.root,j.id))
+            let _ = Sys.rm(wide(chapter_temp(j)).view_of())
+            fail_task(mut s.tasks[i],"Capitoli interrotti. Richiedi di nuovo la generazione.")
+        }
+    }
+    persist(mut s)
+    s.watcher.next = Win.clock()+15000
+    let _ = Win.timer(hwnd,1,340,0)
+    let frame = Surface {}
+    defer dispose_surface(mut frame)
+    let hits = paint(hwnd,mut s,mut frame)
+    let _ = Win.show(hwnd,5)
+    run_command(mut s,hwnd,args)
+    let m = Msg {}
+    while !s.quit && Win.get(mut m,0,0,0) > 0 {
+        let dirty = false
+        if m.kind == 15 && m.hwnd == hwnd {
+            let _ = Win.validate(hwnd,0)
+            dirty = true
+        } else if m.kind == 275 && m.hwnd == hwnd {
+            s.tick = Win.clock()
+            if s.notice != "" && s.tick >= s.expires { s.notice = ""; dirty = true }
+            if catalog_step(mut s) { dirty = true }
+            if watcher_step(mut s) { dirty = true }
+            let n = s.running.len()
+            if pump(mut s,hwnd) {
+                dirty = true
+                if n != 0 && s.running.is_empty() && s.page == 0 && !s.tasks.is_empty() {
+                    let k = s.tasks.len()-1
+                    if s.tasks[k].phase == FAILED { notice(mut s,"Errore • ${s.tasks[k].detail}") }
+                    else if s.tasks[k].phase == COMPLETE { notice(mut s,"Completato • ${s.tasks[k].title}") }
+                }
+            }
+        } else { dirty = handle_input(mut s,hwnd,m,hits,std.num.max(1i32,frame.dpi)) }
+        if dirty && Win.minimized(hwnd) == 0 && Win.visible(hwnd) != 0 { hits = paint(hwnd,mut s,mut frame) }
+    }
+    for i in 0..s.running.len() {
+        stop(mut s.running[i].process)
+        let _ = Sys.rm(wide(jar(s.root,s.running[i].id)).view_of())
+    }
+    for j in s.tasks {
+        if j.chapters && j.phase < COMPLETE {
+            clear_chapter_files(chapter_dir(s.root,j.id))
+            let _ = Sys.rm(wide(chapter_temp(j)).view_of())
+        }
+    }
+    stop(mut s.catalog_job)
+    stop(mut s.watcher.child)
+    if s.tray { let _ = tray(hwnd,2,"") }
+    if s.prefs.clipboard { let _ = Ui.unlisten(hwnd) }
+    if s.prefs.hotkey_on { let _ = Ui.unkey(hwnd,1) }
+    let _ = Win.set_buffer(hwnd,-21,0)
+    let _ = Win.close(hwnd)
+    0
+}

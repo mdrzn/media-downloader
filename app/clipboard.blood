@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: MIT
+namespace app
+
+priv const CLIP_UNICODE: u32 = 13
+priv const CLIP_MAX_BYTES: u64 = 1_048_576
+priv const CLIP_QUERY_BYTES: u64 = 8192
+
+priv shareable extern service ClipboardApi {
+    fn open(owner: u64) -> i32 = "OpenClipboard"
+    fn close() -> i32 = "CloseClipboard"
+    fn clear() -> i32 = "EmptyClipboard"
+    fn get(format: u32) -> u64 = "GetClipboardData"
+    fn set(format: u32, handle: u64) -> u64 = "SetClipboardData"
+    fn alloc(flags: u32, bytes: u64) -> u64 = "GlobalAlloc"
+    fn free(handle: u64) -> u64 = "GlobalFree"
+    fn lock(handle: u64) -> u64 = "GlobalLock"
+    fn unlock(handle: u64) -> i32 = "GlobalUnlock"
+    fn size(handle: u64) -> u64 = "GlobalSize"
+    fn write(dst: u64, @ptr src: [u16], bytes: u64) -> u64 = "memcpy"
+    fn read(@ptr mut dst: [u16], src: u64, bytes: u64) -> u64 = "memmove"
+}
+
+// CF_UNICODETEXT uses CRLF line endings and a terminating UTF-16 zero.
+priv fn clip_encode(text: str) -> Vec<u16> {
+    if text.is_empty() || text.len() > CLIP_MAX_BYTES || text.contains("\0") { return [] }
+    let lines = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")
+    let units = std.utf16.utf8_to_utf16(lines)
+    if units.len() >= CLIP_MAX_BYTES / 2 { return [] }
+    units.push(0u16)
+    units
+}
+
+priv fn clip_allocate(units: [u16]) -> u64 needs { ClipboardApi } {
+    if units.len() == 0 || units.len() > CLIP_MAX_BYTES / 2 { return 0 }
+    let bytes = 2 * units.len()
+    // GMEM_MOVEABLE | GMEM_ZEROINIT. Prepare the payload before clearing
+    // the clipboard so allocation failure leaves the old contents intact.
+    let handle = ClipboardApi.alloc(0x42, bytes)
+    if handle == 0 { return 0 }
+    let dst = ClipboardApi.lock(handle)
+    if dst == 0 {
+        let _ = ClipboardApi.free(handle)
+        return 0
+    }
+    let _ = ClipboardApi.write(dst, units, bytes)
+    let _ = ClipboardApi.unlock(handle)
+    handle
+}
+
+priv fn copy_text(hwnd: u64, text: str) -> bool needs { ClipboardApi } {
+    if hwnd == 0 { return false }
+    let handle = clip_allocate(clip_encode(text))
+    if handle == 0 { return false }
+    if ClipboardApi.open(hwnd) == 0 {
+        let _ = ClipboardApi.free(handle)
+        return false
+    }
+    let sent = ClipboardApi.clear() != 0 && ClipboardApi.set(CLIP_UNICODE, handle) != 0
+    let _ = ClipboardApi.close()
+    // Only successful SetClipboardData transfers ownership to Windows.
+    if !sent { let _ = ClipboardApi.free(handle) }
+    sent
+}
+
+// GlobalSize may include padding. Never decode past the first terminator,
+// and reject an unterminated or malformed UTF-16 payload.
+priv fn clip_query(units: [u16]) -> str {
+    let n = 0u64
+    while n < units.len() && units[n] != 0 { n += 1 }
+    if n == units.len() { return "" }
+    let decoded = std.utf16.utf16_to_utf8_strict(units[0..n]) ?? return ""
+    let query = ""
+    for c in decoded.chars() {
+        if c == '\r' || c == '\n' || c == 0x85 || c == 0x2028 || c == 0x2029 { break }
+        if c < 32 || (c >= 127 && c <= 159) || c == 0xfeff { continue }
+        // A pasted search term should not reorder text elsewhere in the UI.
+        if c == 0x61c || c == 0x200e || c == 0x200f { continue }
+        if (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) { continue }
+        query.push_scalar(c)
+        if query.len() > CLIP_QUERY_BYTES {
+            return query[0..query.floor_char_boundary(CLIP_QUERY_BYTES)].clone()
+        }
+    }
+    query
+}
+
+priv fn clip_read(handle: u64) -> str needs { ClipboardApi } {
+    if handle == 0 { return "" }
+    let bytes = ClipboardApi.size(handle)
+    if bytes < 2 || bytes > CLIP_MAX_BYTES || bytes % 2 != 0 { return "" }
+    let units = Vec.filled<u16>(bytes / 2, 0)
+    let src = ClipboardApi.lock(handle)
+    if src == 0 { return "" }
+    let dest = units.slice_mut(0, bytes / 2)
+    let _ = ClipboardApi.read(mut dest, src, bytes)
+    let _ = ClipboardApi.unlock(handle)
+    clip_query(units)
+}
+
+priv fn paste_query(hwnd: u64) -> str needs { ClipboardApi } {
+    if hwnd == 0 || ClipboardApi.open(hwnd) == 0 { return "" }
+    let text = clip_read(ClipboardApi.get(CLIP_UNICODE))
+    let _ = ClipboardApi.close()
+    text
+}

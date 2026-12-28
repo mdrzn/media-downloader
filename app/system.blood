@@ -1,0 +1,186 @@
+namespace app
+
+@repr(C)
+@derive(Copy)
+priv struct Inherit {
+    priv size: u64 = 24
+    priv desc: u64 = 0
+    priv inherit: u64 = 1
+}
+@repr(C)
+priv struct Startup {
+    priv size: u64 = 104
+    priv reserved: [u64;3] = [0u64;3]
+    priv dimensions: [u32;7] = [0u32;7]
+    priv flags: u32 = 0x101
+    priv pad: u64 = 0
+    priv extra: u64 = 0
+    priv input: u64
+    priv output: u64
+    priv error: u64
+}
+@repr(C)
+@derive(Copy)
+priv struct Handles {
+    priv proc: u64 = 0
+    priv thread: u64 = 0
+    priv ids: u64 = 0
+}
+@repr(C)
+priv struct Limits {
+    priv times: [u64;2] = [0u64;2]
+    priv flags: u64 = 0x2000
+    priv more: [u64;15] = [0u64;15]
+}
+
+priv shareable extern service Sys {
+    fn get(@ptr name: [u16], kind: u32, flags: u32, mut data: u64) -> i32 = "CredReadW";
+    fn put(data: Credential, flags: u32) -> i32 = "CredWriteW";
+    fn forget(@ptr name: [u16], kind: u32, flags: u32) -> i32 = "CredDeleteW";
+    fn free(data: u64) = "CredFree";
+    fn read_credential(mut dest: Credential, data: u64, size: u64) = "RtlMoveMemory";
+    fn set_env(@ptr name: [u16], @ptr value: [u16]) -> i32 = "SetEnvironmentVariableW";
+    fn std_handle(kind: i32) -> u64 = "GetStdHandle";
+    fn module(h: u64, @ptr mut name: [u16], cap: u32) -> u32 = "GetModuleFileNameW";
+    fn attrs(@ptr name: [u16]) -> u32 = "GetFileAttributesW";
+    fn mv(@ptr src: [u16], @ptr dest: [u16], flags: u32) -> i32 = "MoveFileExW";
+    fn copy_file(@ptr src: [u16], @ptr dst: [u16], exclusive: i32) -> i32 = "CopyFileW";
+    fn rm(@ptr file: [u16]) -> i32 = "DeleteFileW";
+    fn disk(@ptr folder: [u16], mut available: u64, total: u64, free: u64) -> i32 = "GetDiskFreeSpaceExW";
+    fn open(@ptr file: [u16], access: u32, share: u32, sa: Inherit, mode: u32, flags: u32, template: u64) -> u64 = "CreateFileW";
+    fn read(file: u64, @ptr mut buffer: [u8], n: u32, mut got: u32, ov: u64) -> i32 = "ReadFile";
+    fn seek(file: u64, pos: i64, ret: u64, how: u32) -> i32 = "SetFilePointerEx";
+    fn length(file: u64, mut size: u64) -> i32 = "GetFileSizeEx";
+    fn close(h: u64) -> i32 = "CloseHandle";
+    fn launch(@ptr exe: [u16], @ptr mut cmd: [u16], ps: u64, ts: u64, inherit: i32, flags: u32, env: u64, @ptr dir: [u16], setup: Startup, mut handles: Handles) -> i32 = "CreateProcessW";
+    fn create_job(sa: u64, name: u64) -> u64 = "CreateJobObjectW";
+    fn limits(job: u64, kind: u32, data: Limits, len: u32) -> i32 = "SetInformationJobObject";
+    fn assign(job: u64, proc: u64) -> i32 = "AssignProcessToJobObject";
+    fn kill(proc: u64, code: u32) -> i32 = "TerminateProcess";
+    fn resume(h: u64) -> u32 = "ResumeThread";
+    fn wait(proc: u64, ms: u32) -> u32 = "WaitForSingleObject";
+    fn status(proc: u64, mut code: u32) -> i32 = "GetExitCodeProcess";
+    fn last_error() -> u32 = "GetLastError";
+    fn time(mut ticks: u64) = "GetSystemTimeAsFileTime";
+    fn mutex(sa: u64, own: i32, @ptr name: [u16]) -> u64 = "CreateMutexW";
+}
+
+priv fn now() -> u64 needs { Sys } {
+    let v = 0u64
+    Sys.time(mut v)
+    v
+}
+
+priv fn path_of_exe() -> str needs { Sys } {
+    let buf: [u16;2048] = [0u16;2048]
+    let n = Sys.module(0,mut buf[0..2048],2048).to_u64()
+    std.utf16.utf16_to_utf8_strict(buf[0..n]) ?? ""
+}
+
+priv fn exists(p: str) -> bool needs { Sys } {
+    !p.is_empty() && Sys.attrs(wide(p).view_of()) != std.u32.MAX
+}
+priv fn save(path: str, data: str) -> bool needs { std.sys.Fs, Sys } {
+    let tmp = "$path.new"
+    if (try std.sys.Fs.write(tmp,std.bytes.of_str(data))) is .Err(_) { return false }
+    Sys.mv(wide(tmp).view_of(),wide(path).view_of(),9) != 0
+}
+priv fn load(path: str) -> str needs { std.sys.Fs } {
+    let .Ok(data) = try std.sys.Fs.read_regular_bounded(path,8_388_608) else { return "" }
+    std.text.from_utf8_lossy(data.view_of())
+}
+priv fn mkdir(path: str) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.make_dir_all(path.replace("\\","/"))) is .Ok(_)
+}
+priv fn parent(path: str) -> str {
+    let pos = std.text.rfind(path,"\\") ?? return ""
+    if pos == 2 { return path[0..3].clone() }
+    path[0..pos].clone()
+}
+priv fn base_name(path: str) -> str {
+    let pos = std.text.rfind(path,"\\") ?? return path.clone()
+    path[pos+1..path.len()].clone()
+}
+priv fn stem(path: str) -> str {
+    let i = std.text.rfind(path,".") ?? return path.clone()
+    if i < (std.text.rfind(path,"\\") ?? 0) { return path.clone() }
+    path[0..i].clone()
+}
+
+// CommandLineToArgvW slash/quote rules. No command interpreter is involved.
+priv fn quote(arg: str) -> str {
+    let s = "\""
+    let count = 0u64
+    for ch in arg.chars() {
+        if ch == '\\' { count += 1; continue }
+        let copies = if ch == '"' { 2*count+1 } else { count }
+        for _ in 0..copies { s.push("\\") }
+        count = 0
+        s.push_scalar(ch)
+    }
+    for _ in 0..count { s.push("\\\\") }
+    s.push("\"")
+    s
+}
+@derive(Copy)
+priv struct Child { priv handle: u64 = 0, priv job: u64 = 0 }
+
+priv fn start(exe: str, args: Vec<str>, log: str, cwd: str) -> Child needs { Sys } {
+    start_io(exe,args,log,cwd,"NUL",false)
+}
+priv fn start_io(exe: str, args: Vec<str>, log: str, cwd: str, stdin: str, quiet: bool) -> Child needs { Sys } {
+    let cmd = quote(exe)
+    for arg in args {
+        if arg.contains("\0") { return Child {} }
+        cmd.push(" ")
+        cmd.push(quote(arg))
+    }
+    let raw = wide(cmd)
+    let size = raw.len()
+    if size >= 32767 { return Child {} }
+    let input = Sys.open(wide(stdin).view_of(),0x80000000,3,Inherit {},3,0,0)
+    if input == std.u64.MAX { return Child {} }
+    defer { let _ = Sys.close(input) }
+    let output = Sys.open(wide(log).view_of(),0x40000000,7,Inherit {},2,128,0)
+    if output == std.u64.MAX { return Child {} }
+    defer { let _ = Sys.close(output) }
+    let err = if quiet { Sys.open(wide("NUL").view_of(),0x40000000,3,Inherit {},3,0,0) } else { output }
+    if err == std.u64.MAX { return Child {} }
+    defer { if quiet { let _ = Sys.close(err) } }
+    let job = Sys.create_job(0,0)
+    if job == 0 { return Child {} }
+    let startup = Startup { input, output, error: err }
+    let h = Handles {}
+    let command = raw.slice_mut(0,size)
+    if Sys.limits(job,9,Limits {},144) == 0 || Sys.launch(wide(exe).view_of(),mut command,0,0,1,0x08000004,0,wide(cwd).view_of(),startup,mut h) == 0 {
+        let _ = Sys.close(job)
+        return Child {}
+    }
+    defer { let _ = Sys.close(h.thread) }
+    if Sys.assign(job,h.proc) == 0 || Sys.resume(h.thread) == std.u32.MAX {
+        let _ = Sys.kill(h.proc,1)
+        let _ = Sys.close(h.proc)
+        let _ = Sys.close(job)
+        return Child {}
+    }
+    Child { handle: h.proc, job }
+}
+priv fn stop(mut process: Child) needs { Sys } {
+    if process.job != 0 { let _ = Sys.close(process.job) }
+    if process.handle != 0 { let _ = Sys.close(process.handle) }
+    process = Child {}
+}
+priv fn tail(path: str) -> str needs { Sys } {
+    let f = Sys.open(wide(path).view_of(),0x80000000,7,Inherit {},3,128,0)
+    if f == std.u64.MAX { return "" }
+    defer { let _ = Sys.close(f) }
+    let size = 0u64
+    if Sys.length(f,mut size) == 0 || size == 0 { return "" }
+    let n = std.num.min(32768u64,size)
+    if size > n { let _ = Sys.seek(f,(size-n).to_i64(),0,0) }
+    let data = Vec.filled<u8>(n,0)
+    let dst = data.slice_mut(0,n)
+    let got = 0u32
+    if Sys.read(f,mut dst,n.to_u32(),mut got,0) == 0 { return "" }
+    std.text.from_utf8_lossy(data[0..got.to_u64()])
+}

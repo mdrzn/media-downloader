@@ -1,0 +1,26 @@
+namespace app
+pub fn main() -> u8 {
+    provide { std.Unsafe } {
+        provide { Win, FrameApi, Ui, ClipboardApi, Sys, Speech, std.sys.SystemStdio, std.sys.SystemFs, std.sys.SystemEnv } {
+            let args = std.os.args()
+            if args.len() == 7 && args[0] == "--chapter-worker" {
+                let key = std.num.parse_u64(args[1]) ?? return 60
+                return chapter_worker(Task { id: key, source: args[2].clone(), srt: args[3].clone(),
+                    provider: args[4].clone(), model: args[5].clone(), endpoint: args[6].clone(),
+                    title: "", dir: chapter_dir(store_dir(),key), target: "" })
+            }
+            if args.len() > 0 && args[0] == "--batch" { return batch(args) }
+            if args.len() == 3 && args[0] == "--speech" { return transcribe(args[1],args[2],engine_tools()) }
+            if args.len() == 1 && args[0] == "--diagnose" {
+                let s = restore(store_dir())
+                let api = symbols("${s.tools}\\cohere-0.6.0-cu12")
+                let out = Sys.std_handle(-11)
+                if out != 0 && out != std.u64.MAX && (try std.sys.Stdio.write_out("download=${s.available} whisper=${s.whisper_ok} cohere=${s.cohere_ok} api=${api.len()} channels=${s.prefs.channels.len()} settings=${engine(s.prefs)} exe=${s.exe}\n")) is .Err(_) { return 70 }
+                return if (!s.cohere_ok || api.len() == 16) && s.available { 0u8 } else { 1u8 }
+            }
+            if !valid_args(args) { return 64 }
+            let s = restore(store_dir())
+            gui(mut s,args)
+        }
+    }
+}

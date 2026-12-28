@@ -1,0 +1,283 @@
+namespace app
+
+priv fn phase_text(j: Task) -> str {
+    if j.chapters && j.phase < COMPLETE { return "Capitoli • ${j.provider}" }
+    if j.phase == DOWNLOAD { return "Download" }
+    if j.phase == EXTRACT { return "Estrazione audio" }
+    if j.phase == SPEECH { return if j.cohere { "Cohere 2B" } else { "Whisper" } }
+    if j.phase == EMBED { return "Sottotitoli nel video" }
+    if j.phase == FAILED { return "Errore" }
+    if j.phase == CANCELED { return "Annullato" }
+    "Completato"
+}
+priv fn log_path(j: Task) -> str { "${j.dir}\\stage-${if j.phase >= COMPLETE { j.retry } else { j.phase }}.log" }
+priv fn temp_audio(j: Task) -> str { if j.cohere { "${j.dir}\\audio.pcm" } else { "${j.dir}\\audio.wav" } }
+priv fn iso(code: str) -> str {
+    let labels = ["eng","ita","spa","fra","deu","por","nld","pol","ell","jpn","kor","zho","ara","vie"]
+    let codes = ["en","it","es","fr","de","pt","nl","pl","el","ja","ko","zh","ar","vi"]
+    for i in 0..codes.len() { if code == codes[i] { return labels[i].clone() } }
+    "und"
+}
+priv fn download_args(t: Task, tools: str, cookies: str) -> Vec<str> {
+    let stream = platform(t.source) != ""
+    let template = if stream { "%(uploader,channel)s\\%(upload_date>%Y-%m-%d)s - %(title).150B [%(id)s].%(ext)s" }
+        else { "%(title).150B [%(id)s].%(ext)s" }
+    // Use a unique intermediate name for a new download that needs muxing.
+    // The final rename on the destination volume never overwrites an old VOD.
+    if t.subtitles && t.embed && !t.audio {
+        template = template.replace(".%(ext)s",".md-${t.id}.%(ext)s")
+    }
+    if t.channel { template = template.replace("%(uploader,channel)s\\","") }
+    let args: Vec<str> = ["--ignore-config","--no-playlist","--no-overwrites","--no-colors","--no-mtime","--encoding","utf-8",
+        "--no-simulate","--newline","--progress","--progress-delta","0.5","--windows-filenames","--embed-metadata",
+        "--progress-template","download:MDP %(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
+        "--print","before_dl:MDT %(title)s","--print","after_move:MDF %(filepath)s","-N","8","--ffmpeg-location",tools.clone(),
+        "-P","home:${t.target}","-P","temp:${t.dir}","-o",template]
+    if t.audio {
+        args.append_cloned(["-f","bestaudio/best","-x"])
+        if t.format != "best" { args.append_cloned(["--audio-format",t.format.clone(),"--audio-quality","0"]) }
+    } else {
+        let q = t.quality
+        let format = if q == 0 { "bv*+ba/b" } else { "bv*[height<=$q]+ba/b[height<=$q]" }
+        args.append_cloned(["-f",format,"--merge-output-format","mp4","--embed-chapters"])
+    }
+    if cookies != "" { args.append_cloned(["--cookies",cookies.clone()]) }
+    args.push("--")
+    args.push(t.source.clone())
+    args
+}
+priv fn fail_task(mut j: Task, reason: str) {
+    j.retry = j.phase
+    j.phase = FAILED
+    j.detail = reason.clone()
+}
+priv fn jar(root: str, id: u64) -> str { "$root\\session-$id.txt" }
+
+priv fn launch_task(mut j: Task, tools: str, exe: str, root: str, prefs: Settings) -> Child needs { Sys, std.sys.Fs } {
+    let exe_path = "$tools\\ffmpeg.exe"
+    let args: Vec<str> = []
+    j.detail = ""
+    j.pct = 0
+    if !mkdir(j.dir) || (!j.local && !mkdir(j.target)) {
+        fail_task(mut j,"Cartella non disponibile. Controlla i percorsi nelle impostazioni.")
+        return Child {}
+    }
+    if j.chapters {
+        exe_path = exe.clone()
+        args = ["--chapter-worker","${j.id}",j.source.clone(),j.srt.clone(),j.provider.clone(),j.model.clone(),j.endpoint.clone()]
+    } else if j.phase == DOWNLOAD {
+        exe_path = "$tools\\yt-dlp.exe"
+        let cookies = jar(root,j.id)
+        if prefs.use_cookies {
+            // yt-dlp writes its jar on close. Only give it a disposable copy.
+            let _ = Sys.rm(wide(cookies).view_of())
+            if Sys.copy_file(wide(prefs.cookies_file).view_of(),wide(cookies).view_of(),1) == 0 {
+                fail_task(mut j,"File cookies.txt non disponibile")
+                return Child {}
+            }
+        }
+        args = download_args(j,tools,if prefs.use_cookies { cookies } else { "" })
+    } else if j.phase == EXTRACT {
+        let fmt = if j.cohere { "s16le" } else { "wav" }
+        args = ["-nostdin","-y","-loglevel","error","-i",j.file.clone(),"-vn","-ac","1","-ar","16000","-c:a","pcm_s16le","-f",fmt,temp_audio(j)]
+    } else if j.phase == SPEECH {
+        if !exists(temp_audio(j)) { j.phase = EXTRACT; return Child {} }
+        if j.cohere {
+            exe_path = exe.clone()
+            args = ["--speech",temp_audio(j),j.lang.clone()]
+        } else {
+            exe_path = "$tools\\whisper\\whisper-cli.exe"
+            args = ["-m","$tools\\models\\ggml-${prefs.whisper_model}.bin","-f",temp_audio(j),"-l",j.lang.clone(),"-osrt","-of","${j.dir}\\audio","-pp","-t","6"]
+        }
+    } else if j.phase == EMBED {
+        let file = j.file
+        let extension = file[stem(file).len()..file.len()].clone()
+        let codec = if std.text.ascii_lower_str(extension) == ".mkv" { "srt" } else { "mov_text" }
+        j.media = "${stem(file)}.sub-${j.id}$extension"
+        if exists(j.media) { j.media = "${stem(file)}.sub-${now()}$extension" }
+        args = ["-nostdin","-n","-loglevel","error","-i",file.clone(),"-i",j.srt.clone(),"-map","0","-map","1:0","-c","copy","-c:s",codec,
+            "-metadata:s:s:0","language=${iso(j.lang)}",j.media.clone()]
+    } else { return Child {} }
+    if !exists(exe_path) { fail_task(mut j,"Manca ${base_name(exe_path)}"); return Child {} }
+    let child = start(exe_path,args,log_path(j),j.dir)
+    if child.handle == 0 { fail_task(mut j,"Avvio di ${base_name(exe_path)} non riuscito") }
+    child
+}
+priv fn parse_output(mut j: Task, log: str) -> str {
+    let error = ""
+    for raw in std.text.lines_views(log) {
+        let line = raw.trim().clone()
+        if line.starts_with("MDT ") { j.title = line[4..line.len()].clone() }
+        if line.starts_with("MDF ") { j.file = line[4..line.len()].clone() }
+        if line.starts_with("MDP ") {
+            let parts = std.text.split(line[4..line.len()].clone(),"|")
+            if parts.len() == 3 {
+                let pct = std.num.parse_f64(parts[0].trim().replace("%","")) ?? 0.0
+                if pct >= 0.0 && pct <= 100.0 { j.pct = pct.to_u64() }
+                j.detail = "${parts[0].trim()}    ${parts[1].trim()}    ETA ${parts[2].trim()}"
+            }
+        }
+        if line.starts_with("PROGRESS ") || line.contains("progress =") {
+            let k = if line.starts_with("PROGRESS ") { 9u64 } else { (line.find("progress =") ?? 0)+10 }
+            if k <= line.len() { j.pct = std.num.min(100u64,std.num.parse_u64(line[k..line.len()].clone().replace("%","").trim()) ?? 0) }
+            j.detail = "${j.pct}%"
+        }
+        if line.contains("auto-detected language: ") && j.lang == "auto" {
+            let start = (line.find("auto-detected language: ") ?? 0)+24
+            if line.len() >= start+2 && line.skip_bytes(start,std.text.is_ascii_alpha) == start+2 { j.lang = line[start..start+2].clone() }
+        }
+        if line.starts_with("ERROR:") || line.contains("Error ") || line.contains("failed to") { error = line.clone() }
+    }
+    error
+}
+priv fn finish_stage(mut j: Task, code: u32, msg: str) needs { Sys } {
+    j.detail = ""
+    j.pct = 0
+    if j.chapters {
+        if code != 0 || !exists(j.file) { fail_task(mut j,chapter_error(code)); return }
+        j.phase = COMPLETE
+        j.pct = 100
+        return
+    }
+    if code != 0 {
+        if j.phase == EMBED && j.media != "" { let _ = Sys.rm(wide(j.media).view_of()) }
+        if j.phase == SPEECH && j.cohere {
+            fail_task(mut j,if code == 14 { "Nessuna voce rilevata" } else { "Cohere CUDA • codice $code. Verifica driver e memoria GPU." })
+        } else { fail_task(mut j,if msg != "" { msg.clone() } else { "${phase_text(j)} • codice $code" }) }
+        return
+    }
+    if j.phase == DOWNLOAD {
+        if !exists(j.file) { fail_task(mut j,"Il downloader non ha restituito un file valido"); return }
+        if !j.local && final_path(j) != j.file && exists(final_path(j)) {
+            j.publish_name = j.file.replace(".md-${j.id}.",".blood-${j.id}.")
+        }
+        j.title = base_name(final_path(j))
+        j.phase = if j.subtitles { EXTRACT } else { COMPLETE }
+    } else if j.phase == EXTRACT {
+        if !exists(temp_audio(j)) { fail_task(mut j,"Estrazione audio non riuscita"); return }
+        j.phase = SPEECH
+    } else if j.phase == SPEECH {
+        let suffix = if j.lang == "auto" { "" } else { ".${j.lang}" }
+        let base = stem(final_path(j))
+        let srt = "$base$suffix.srt"
+        if exists(srt) { srt = "$base.blood-${j.id}$suffix.srt" }
+        if Sys.mv(wide("${j.dir}\\audio.srt").view_of(),wide(srt).view_of(),10) == 0 {
+            fail_task(mut j,"Impossibile salvare i sottotitoli nella cartella del file")
+            return
+        }
+        j.srt = move srt
+        let _ = Sys.rm(wide(temp_audio(j)).view_of())
+        j.phase = if j.embed && supports_embed(j.file) { EMBED } else { COMPLETE }
+    } else if j.phase == EMBED {
+        let ext = j.file[stem(j.file).len()..j.file.len()].clone()
+        let final = "${stem(j.file)}.sub$ext"
+        if !j.local && final_path(j) != j.file {
+            let dest = final_path(j)
+            if Sys.mv(wide(j.media).view_of(),wide(dest).view_of(),8) == 0 {
+                fail_task(mut j,"Impossibile rinominare il video. La copia rimane nella cartella.")
+                return
+            }
+            let _ = Sys.rm(wide(j.file).view_of())
+            j.file = dest.clone()
+            j.media = move dest
+            j.title = base_name(j.file)
+            j.phase = COMPLETE
+            j.pct = 100
+            return
+        }
+        if Sys.mv(wide(j.media).view_of(),wide(final).view_of(),8) != 0 { j.media = move final }
+        j.phase = COMPLETE
+    }
+    if j.phase == COMPLETE {
+        keep_download(mut j)
+        j.pct = 100
+    }
+}
+priv fn active(s: Screen, key: u64) -> bool {
+    for r in s.running { if r.id == key { return true } }
+    false
+}
+priv fn task_index(s: Screen, key: u64) -> Option<u64> {
+    for i in 0..s.tasks.len() { if s.tasks[i].id == key { return .Some(i) } }
+    .None
+}
+priv fn cancel(mut s: Screen, index: u64) needs { Sys, std.sys.Fs } {
+    let key = s.tasks[index].id
+    for i in 0..s.running.len() {
+        if s.running[i].id == key {
+            stop(mut s.running[i].process)
+            if (try s.running.remove(i)) is .Err(_) { return }
+            break
+        }
+    }
+    let _ = Sys.rm(wide(jar(s.root,key)).view_of())
+    keep_download(mut s.tasks[index])
+    let j = s.tasks[index]
+    if j.phase == EMBED && j.media != "" { let _ = Sys.rm(wide(j.media).view_of()) }
+    if j.chapters { clear_chapter_files(chapter_dir(s.root,j.id)); let _ = Sys.rm(wide(chapter_temp(j)).view_of()) }
+    let _ = Sys.rm(wide(temp_audio(j)).view_of())
+    s.tasks[index].retry = if j.phase == SPEECH { EXTRACT } else { j.phase }
+    s.tasks[index].phase = CANCELED
+    s.tasks[index].detail = ""
+    persist(mut s)
+}
+priv fn pump(mut s: Screen, hwnd: u64) -> bool needs { Sys, Win, std.sys.Fs } {
+    let changed = false
+    let busy = false
+    let downloads = 0u64
+    for k in 0..s.running.len() {
+        let i = s.running.len()-1-k
+        let r = s.running[i]
+        let n = task_index(s,r.id) ?? continue
+        let done = Sys.wait(r.process.handle,0) == 0
+        let log = tail(log_path(s.tasks[n]))
+        let detail = parse_output(mut s.tasks[n],log)
+        if !done {
+            if s.tasks[n].phase == DOWNLOAD { downloads += 1 } else { busy = true }
+            continue
+        }
+        let code = 1u32
+        let _ = Sys.status(r.process.handle,mut code)
+        stop(mut s.running[i].process)
+        if (try s.running.remove(i)) is .Err(_) { return false }
+        let _ = Sys.rm(wide(jar(s.root,s.tasks[n].id)).view_of())
+        finish_stage(mut s.tasks[n],code,detail)
+        changed = true
+        if s.tasks[n].phase == FAILED { keep_download(mut s.tasks[n]) }
+        let p = s.tasks[n].phase
+        if p >= COMPLETE && s.tray && (p == FAILED || s.prefs.notify_success) {
+            let _ = tray(hwnd,1,"${phase_text(s.tasks[n])} • ${s.tasks[n].title}")
+        }
+    }
+    if !s.prefs.paused && !s.save_error {
+        for n in 0..s.tasks.len() {
+            let phase = s.tasks[n].phase
+            if phase >= COMPLETE || active(s,s.tasks[n].id) { continue }
+            if phase == DOWNLOAD {
+                if downloads >= s.prefs.parallel_downloads { continue }
+            } else if busy { continue }
+            let child = launch_task(mut s.tasks[n],s.tools,s.exe,s.root,s.prefs)
+            changed = true
+            if child.handle == 0 { let _ = Sys.rm(wide(jar(s.root,s.tasks[n].id)).view_of()); keep_download(mut s.tasks[n]); continue }
+            if phase == DOWNLOAD { downloads += 1 } else { busy = true }
+            s.running.push(Running { id: s.tasks[n].id, process: child })
+        }
+    }
+    if changed { persist(mut s) }
+    changed || !s.running.is_empty()
+}
+
+
+// On error or cancellation the downloaded file must still be usable.
+priv fn final_path(j: Task) -> str {
+    if j.local || !j.subtitles || !j.embed || j.audio || !stem(j.file).ends_with(".md-${j.id}") { return j.file.clone() }
+    if j.publish_name != "" { return j.publish_name.clone() }
+    j.file.replace(".md-${j.id}.",".")
+}
+priv fn keep_download(mut j: Task) needs { Sys } {
+    let dst = final_path(j)
+    if dst != j.file && Sys.mv(wide(j.file).view_of(),wide(dst).view_of(),8) != 0 {
+        j.file = move dst
+        j.title = base_name(j.file)
+    }
+}

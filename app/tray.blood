@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MIT
+namespace app
+
+// NOTIFYICONDATAW for the x64 Windows shell.
+@repr(C)
+priv struct NotifyIcon {
+    priv size: u32 = 976
+    priv pad: u32 = 0
+    priv hwnd: u64
+    priv id: u32 = 1
+    priv flags: u32 = 7
+    priv callback: u32 = 0x8001
+    priv reserved: u32 = 0
+    priv icon: u64
+    priv tip: [u16;128] = [0u16;128]
+    priv state: u64 = 0
+    priv info: [u16;256] = [0u16;256]
+    priv timeout: u32 = 0
+    priv title: [u16;64] = [0u16;64]
+    priv kind: u32 = 1
+    priv guid: [u32;4] = [0u32;4]
+    priv balloon: u64 = 0
+}
+
+priv fn tray(hwnd: u64, op: u32, text: str) -> bool needs { Win } {
+    let n = NotifyIcon { hwnd, icon: Win.class_icon(hwnd,-14) }
+    let _ = Win.address(mut n.tip[0..128],wide("Media Downloader • Blood").view_of(),128)
+    if text != "" {
+        n.flags = 16
+        let _ = Win.address(mut n.info[0..256],wide(text).view_of(),256)
+        let _ = Win.address(mut n.title[0..64],wide("Media Downloader • Blood").view_of(),64)
+    }
+    Win.shell(op,n) != 0
+}

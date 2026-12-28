@@ -1,0 +1,61 @@
+namespace app
+
+@derive(std.Json)
+priv struct CatalogItem { priv id: str }
+@derive(std.Json)
+priv struct ModelCatalog { priv data: Vec<CatalogItem> }
+
+priv fn catalog_models(text: str) -> Vec<str> {
+    let .Ok(list) = try std.json.decode<ModelCatalog>(text) else { return [] }
+    let models: Vec<str> = []
+    for item in list.data {
+        if valid_service("OpenRouter",item.id,ROUTER) { models.push(item.id.clone()) }
+    }
+    models
+}
+priv fn catalog_click(mut s: Screen, hwnd: u64) needs { Sys, Ui, Win } {
+    if s.catalog_job.handle != 0 { return }
+    if s.catalog.is_empty() {
+        let args: Vec<str> = ["--disable","--silent","--fail","--proto","=https","--max-time","18","--max-filesize","8388608","https://openrouter.ai/api/v1/models"]
+        s.catalog_job = start_io(s.curl,args,"${s.root}\\models.json",s.root,"NUL",true)
+        if s.catalog_job.handle == 0 { notice(mut s,"Avvio di curl non riuscito. Inserisci l’ID del modello.") }
+        return
+    }
+    let current = read_input(s.model_edit).trim().clone()
+    let search = std.text.ascii_lower_str(current)
+    for model in s.catalog { if model == current { search = ""; break } }
+    let found: Vec<str> = []
+    for name in s.catalog {
+        if search == "" || std.text.ascii_lower_str(name).contains(search) { found.push(name.clone()) }
+    }
+    if found.is_empty() { notice(mut s,"Nessun modello corrispondente. Cambia il filtro o inserisci l’ID."); return }
+    let offset = 0u64
+    while offset < found.len() {
+        let last = std.num.min(offset+16,found.len())
+        let labels: Vec<str> = []
+        for i in offset..last { labels.push(found[i].clone()) }
+        if offset != 0 { labels.push("← Precedenti") }
+        if last < found.len() { labels.push("Successivi →") }
+        let choice = select_menu(hwnd,labels,current)
+        if choice == 0 { return }
+        if choice <= last-offset {
+            let _ = Ui.set_text(s.model_edit,wide(found[offset+choice-1]).view_of())
+            return
+        }
+        if offset != 0 && choice == last-offset+1 { offset -= 16 } else { offset = last }
+    }
+}
+priv fn catalog_step(mut s: Screen) -> bool needs { Sys, Win, std.sys.Fs } {
+    if s.catalog_job.handle == 0 || Sys.wait(s.catalog_job.handle,0) != 0 { return false }
+    let code = 1u32
+    let _ = Sys.status(s.catalog_job.handle,mut code)
+    stop(mut s.catalog_job)
+    let file = "${s.root}\\models.json"
+    if code == 0 { s.catalog = catalog_models(load(file)) }
+    let _ = Sys.rm(wide(file).view_of())
+    if s.page == 4 && s.service == "OpenRouter" {
+        notice(mut s,if s.catalog.is_empty() { "Catalogo non disponibile. Inserisci l’ID del modello." }
+            else { "${s.catalog.len()} modelli. Digita un filtro o apri l’elenco." })
+    }
+    true
+}

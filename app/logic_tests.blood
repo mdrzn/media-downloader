@@ -1,0 +1,104 @@
+namespace app
+
+test "routes only genuine Twitch hosts and trailing VOD ids to Cohere" {
+    assert platform("https://www.twitch.tv/videos/1234") == "twitch"
+    assert platform("https://eviltwitch.tv/videos/1234") == ""
+    assert platform("https://kick.com/name") == "kick"
+    assert !valid_url("https://twitch.tv@host/file")
+    assert !valid_url("file:///C:/Windows/notepad.exe")
+    assert !valid_url("https://example.test/clip.mp4\n-f")
+    assert twitch_file("E:\\VOD\\prova [v12063].mp4")
+    assert !twitch_file("E:\\prova [v].mp4")
+    assert !twitch_file("E:\\prova [v10] copy.mp4")
+}
+test "normalizes channel URLs and rejects paths unrelated to channels" {
+    let .Some(ch) = new_channel("Twitch.TV/Example/videos") else { assert false; return }
+    assert ch.platform == "twitch"
+    assert ch.name == "example"
+    assert !ch.enabled
+    assert new_channel("kick.com/../abc") is .None
+    assert new_channel("https://twitch.tv/videos/1") is .None
+}
+test "Windows command lines quote spaces quotes and terminal backslashes" {
+    assert quote("E:\\a b\\") == "\"E:\\a b\\\\\""
+    assert quote("a\"b") == "\"a\\\"b\""
+    assert quote("") == "\"\""
+}
+test "consecutive cues are clipped to the next start and end of media" {
+    let out = Cues { length: 2700 }
+    add_word(mut out,123,340,"This")
+    add_word(mut out,350,460,"is")
+    add_word(mut out,470,1800,"ready.")
+    add_word(mut out,1500,3000,"Again!")
+    flush_cue(mut out,2700)
+    assert out.count == 2
+    assert out.data.contains("00:00:00,123 --> 00:00:01,500\r\nThis is ready.")
+    assert out.data.contains("00:00:01,500 --> 00:00:02,700")
+    assert stamp(3642091) == "01:00:42,091"
+}
+test "converts signed little-endian samples and splits at a quiet region" {
+    let raw = [0u8,128,255,127,255,255]
+    assert sample(raw[0..6],0) == -32768
+    assert sample(raw[0..6],1) == 32767
+    assert sample(raw[0..6],2) == -1
+    let bytes = Vec.filled<u8>(960000,1)
+    for i in 828800u64..832000 { bytes[i] = 0 }
+    assert quiet_cut(bytes.view_of()) == 415200
+}
+test "old configuration can be read but has independent defaults" {
+    let s = read_settings("{\"transcription_engine\":\"cohere\",\"channels\":[{\"platform\":\"kick\",\"name\":\"demo\"}],\"offer_copied_links\":true}")
+    assert s.transcription_engine == "cohere"
+    assert s.channels.len() == 1
+    assert !s.clipboard
+    assert !s.hotkey_on
+    assert s.transcribe_video
+    assert s.parallel_downloads == 2
+}
+test "progress lines update the correct job and a saved queue is decodable" {
+    let t = Task { id: 8, dir: "E:\\Work", target: "E:\\Test", title: "", source: "https://example.test" }
+    let _ = parse_output(mut t,"MDT Città\nMDP 38.2%| 2MiB/s |42s\nMDF E:\\Test\\file.mp4\n")
+    assert t.pct == 38
+    assert t.file == "E:\\Test\\file.mp4"
+    assert t.title == "Città"
+    let items: Vec<Task> = [move t]
+    let .Ok(copy) = try std.json.decode<Vec<Task>>(std.json.encode(items)) else { assert false; return }
+    assert copy[0].id == 8
+    assert copy[0].title == "Città"
+}
+
+test "chapter targets reject plain HTTP outside loopback and malformed model ids" {
+    assert valid_service("OpenRouter","vendor/model:free",ROUTER)
+    assert valid_service("OpenRouter","~vendor/latest",ROUTER)
+    assert !valid_service("OpenRouter","vendor/model","https://other.invalid/chat")
+    assert valid_service("API compatibile","local","http://127.0.0.1:8080/v1/chat/completions")
+    assert !valid_service("API compatibile","local","http://127.0.0.1.bad/v1/chat/completions")
+    assert !valid_service("API compatibile","local","https://example.test/chat?apikey=123")
+    assert !valid_service("Claude Code","-p","")
+    assert !valid_service("Codex","x; echo","")
+    assert valid_service("Codex","","")
+    assert !key_ok("one\ntwo")
+}
+test "catalog uses ids and ignores unrelated fields" {
+    let ids = catalog_models("{\"data\":[{\"id\":\"vendor/id\",\"extra\":3},{\"id\":\"\"}]}")
+    assert ids.len() == 1
+    assert ids[0] == "vendor/id"
+}
+test "answers have to be complete and ordered, FFmpeg titles follow END" {
+    assert chapter_answer("Codex","[]") == "[]"
+    assert chapter_answer("Claude Code","{\"result\":\"text\"}") == "text"
+    assert chapter_answer("Claude Code","{\"result\":\"text\",\"is_error\":true}") == ""
+    assert chapter_answer("OpenRouter","{\"choices\":[{\"finish_reason\":\"length\",\"message\":{\"content\":\"bad\"}}]}") == ""
+    let out = chapter_data("[{\"start\":\"0:00:00\",\"title\":\"Part #1; test=ok\"}]",2500)
+    assert out.contains("START=0\nEND=2500\ntitle=Part \\#1\\; test\\=ok\n")
+    assert chapter_data("[{\"start\":\"0:00:12\",\"title\":\"bad\"}]",20000) == ""
+    assert chapter_data("[{\"start\":\"0:00:00\",\"title\":\"x\"},{\"start\":\"0:00:00\",\"title\":\"bad\"}]",20000) == ""
+    assert chapter_data("[{\"start\":\"0:00:00\",\"title\":\"x\"},{\"start\":\"0:00:20\",\"title\":\"bad\"}]",20000) == ""
+    assert seconds_of("1:99:05") is .None
+}
+test "WSL models stay separate from the shell script" {
+    let args = wsl_chapter_args("Codex","test-model")
+    assert args[0] == "--exec" && args[3].contains("--sandbox read-only")
+    assert !args[3].contains("test-model") && args[5] == "test-model"
+    assert args[3].contains("\"$$1\"")
+    assert wsl_chapter_args("Claude Code","")[3].contains("--tools \"\"")
+}

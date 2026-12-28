@@ -1,0 +1,153 @@
+namespace app
+
+priv const RAIL_W: i32 = 210
+priv const LEFT: i32 = 242
+
+priv fn mark(c: Canvas, x: i32, y: i32) needs { Win } {
+    let path_a = rounded_path(x.to_f32(),y.to_f32(),28.0,28.0,8.0)
+    paint_gradient(c,path_a,y,28,color(0x7ef1ca),color(0x20bbab))
+    let _ = Win.free_path(path_a)
+    line(c,x+8,y+12,x+14,y+18,2.5,BG)
+    line(c,x+14,y+18,x+20,y+12,2.5,BG)
+    line(c,x+14,y+6,x+14,y+17,2.5,BG)
+    line(c,x+8,y+22,x+20,y+22,2.0,BG)
+}
+priv fn header(c: Canvas, s: Screen, mut hits: Vec<Hit>) needs { Win } {
+    fill(c,0,0,RAIL_W,c.h,RAIL)
+    fill(c,0,0,c.w,46,RAIL)
+    divider(c,RAIL_W,46,c.h-46,EDGE)
+    hairline(c,0,45,c.w,EDGE)
+    mark(c,17,9)
+    label(c,56,0,166,45,"Media Downloader",12,PAPER,0)
+    for i in 0u64..3 {
+        let x = c.w-138+i.to_i32()*46
+        if s.hover == 1+i { fill(c,x,0,46,45,if i == 2 { 0xc13e49u32 } else { HOVER }) }
+        let code = if i == 2 { 0xe8bbu16 } else if i == 0 { 0xe921u16 } else if c.maximized { 0xe923u16 } else { 0xe922u16 }
+        symbol(c,14,x,0,46,46,code,PAPER)
+        target(mut hits,1+i,x,0,46,46)
+    }
+    let names = ["Download","Cronologia","Canali","Impostazioni","Capitoli"]
+    let icons = [0xe896u16,0xe81c,0xe8da,0xe713,0xe8fd]
+    let positions = [76i32,122,168,c.h-62,214]
+    for i in 0u64..5 {
+        let y = positions[i]
+        let active_page = s.page == i
+        let col = if active_page { MINT } else if s.hover == 10+i { PAPER } else { SOFT }
+        if active_page || s.hover == 10+i { tile(c,12,y,186,40,8,if active_page { 0x183630u32 } else { HOVER }) }
+        glyph(c,22,y,26,40,icons[i],col)
+        label(c,58,y,123,40,names[i],if active_page { 1u64 } else { 0u64 },col,0)
+        target(mut hits,10+i,12,y,186,40)
+    }
+    let count = 0u64
+    for j in s.tasks { if j.phase < COMPLETE { count += 1 } }
+    if count > 0 {
+        tile(c,159,86,28,20,6,0x245147)
+        label(c,159,86,28,20,"$count",2,MINT,1)
+    }
+    hairline(c,23,278,164,EDGE)
+    label(c,25,299,155,20,"CARTELLE",9,FAINT,0)
+    for i in 0u64..2 {
+        let y = 328+i.to_i32()*40
+        if s.hover == 20+i { tile(c,12,y,186,37,8,HOVER) }
+        glyph(c,22,y,26,37,0xe8b7,MUTED)
+        label(c,58,y,115,37,if i == 0 { "File scaricati" } else { "Streaming" },6,SOFT,0)
+        if s.hover == 20+i { symbol(c,14,164,y,20,37,0xe8a7,MUTED) }
+        target(mut hits,20+i,12,y,186,37)
+    }
+    hairline(c,23,c.h-142,164,EDGE)
+    let ok = s.available && !s.save_error && ((!s.prefs.transcribe_video && !s.prefs.transcribe_audio) || (s.cohere_ok || s.prefs.transcription_engine == "whisper") && (s.whisper_ok || s.prefs.transcription_engine == "cohere"))
+    dot(c,26,c.h-113,7,if ok { MINT } else { AMBER })
+    label(c,43,c.h-122,150,24,if s.save_error { "Errore salvataggio" } else if !ok { "Strumenti mancanti" } else if !s.whisper_ok && !s.cohere_ok { "Solo download" } else { "Motori locali" },8,PAPER,0)
+    label(c,25,c.h-98,153,22,if s.cohere_ok || s.whisper_ok { engine(s.prefs) } else { "Setup.cmd" },6,if s.hover == 73 { MINT } else { MUTED },0)
+    symbol(c,14,164,c.h-98,20,22,0xe70d,if s.hover == 73 { MINT } else { MUTED })
+    target(mut hits,73,16,c.h-130,178,62)
+}
+priv fn action(c: Canvas, s: Screen, mut hits: Vec<Hit>, id: u64, x: i32, y: i32, w: i32, h: i32, title: str, icon: u16, main: bool) needs { Win } {
+    let hot = s.hover == id
+    let fill_color = if main { if hot { 0x80f2d5u32 } else { MINT } } else if hot { HOVER } else { PANEL }
+    let ink = if main { 0x08251eu32 } else { PAPER }
+    card(c,x,y,w,h,9,if s.pressed == id { tint(fill_color,BG,16) } else { fill_color },if main { fill_color } else { BORDER })
+    let start = x+(w-measure(c,title,1)-24)/2
+    glyph(c,start,y,18,h,icon,ink)
+    label(c,start+25,y,w-27,h,title,1,ink,0)
+    target(mut hits,id,x,y,w,h)
+}
+priv fn toggle(c: Canvas, s: Screen, mut hits: Vec<Hit>, id: u64, x: i32, y: i32, checked: bool) needs { Win } {
+    let bg = if checked { if s.hover == id { 0x84fbe0u32 } else { MINT } } else if s.hover == id { 0x5b6878u32 } else { 0x3c4755u32 }
+    tile(c,x,y,36,20,10,bg)
+    dot(c,x+if checked { 19i32 } else { 3i32 },y+3,14,if checked { 0x102f28u32 } else { PAPER })
+    target(mut hits,id,x-8,y-10,52,40)
+}
+priv fn dropdown(c: Canvas, s: Screen, mut hits: Vec<Hit>, id: u64, x: i32, y: i32, w: i32, title: str) needs { Win } {
+    card(c,x,y,w,34,7,if s.hover == id { HOVER } else { PANEL },BORDER)
+    label(c,x+12,y,w-36,34,title,8,PAPER,0)
+    symbol(c,14,x+w-29,y,21,34,0xe70d,MUTED)
+    target(mut hits,id,x,y,w,34)
+}
+priv fn input_field(c: Canvas, s: Screen, mut hits: Vec<Hit>, x: i32, y: i32, w: i32, channel: bool) needs { Win, Ui } {
+    let edit = if channel { s.channel_edit } else { s.edit }
+    let focused = Ui.focused() == edit
+    card(c,x,y,w,46,9,INPUT,if focused { MINT } else { BORDER })
+    glyph(c,x+10,y,28,46,if channel { 0xe8dau16 } else { 0xe71bu16 },if focused { MINT } else { MUTED })
+    let text_left = x+45
+    let text_w = w-98
+    let empty = Ui.len(edit) == 0
+    if !focused && empty {
+        label(c,text_left,y,text_w,46,if channel { "twitch.tv/nome oppure kick.com/nome" } else { "Incolla il link di un video o di una traccia audio" },0,MUTED,0)
+    }
+    let _ = Ui.send(edit,0x30,c.fonts[0],0)
+    let _ = Win.top(edit,0,px(c,text_left),px(c,y+14),px(c,text_w),px(c,22),0x14)
+    let _ = Win.show(edit,if focused || !empty { 8i32 } else { 0i32 })
+    target(mut hits,30,x,y,w,46)
+    if s.hover == 31 { tile(c,x+w-40,y+6,34,34,6,HOVER) }
+    glyph(c,x+w-40,y+6,34,34,if empty { 0xe77fu16 } else { 0xe8bbu16 },SOFT)
+    target(mut hits,31,x+w-40,y+6,34,34)
+}
+priv fn composer(c: Canvas, s: Screen, mut hits: Vec<Hit>, x: i32, w: i32) needs { Win, Ui } {
+    label(c,x,70,w-204,40,"Download",3,PAPER,0)
+    action(c,s,mut hits,32,x+w-164,71,164,38,"Trascrivi file",0xe8a5,false)
+    card(c,x,134,w,161,14,PANEL,EDGE)
+    input_field(c,s,mut hits,x+19,153,w-180,false)
+    action(c,s,mut hits,33,x+w-149,153,130,46,"Scarica",0xe896,true)
+    tile(c,x+19,218,191,36,8,INPUT)
+    for i in 0u64..2 {
+        let pos = x+22+93*i.to_i32()
+        let on = s.prefs.audio == (i == 1)
+        if on || s.hover == 34+i { tile(c,pos,221,92,30,6,if on { 0x31404du32 } else { HOVER }) }
+        let col = if on { PAPER } else { MUTED }
+        symbol(c,14,pos+9,221,19,30,if i == 0 { 0xe714u16 } else { 0xe8d6u16 },col)
+        label(c,pos+34,221,53,30,if i == 0 { "Video" } else { "Audio" },8,col,0)
+        target(mut hits,34+i,pos,221,92,30)
+    }
+    dropdown(c,s,mut hits,36,x+221,219,116,format_name(s.prefs))
+    let subs = if s.prefs.audio { s.prefs.transcribe_audio } else { s.prefs.transcribe_video }
+    label(c,x+w-150,218,81,36,"Sottotitoli",8,if subs { PAPER } else { MUTED },2)
+    toggle(c,s,mut hits,37,x+w-55,226,subs)
+    target(mut hits,37,x+w-150,218,130,36)
+    symbol(c,14,x+17,260,20,25,0xe8b7,FAINT)
+    label(c,x+43,260,w-70,25,"${s.prefs.other_folder}    /    Twitch e Kick in ${s.prefs.stream_folder}",11,if s.hover == 38 { MINT } else { MUTED },0)
+    target(mut hits,38,x+15,258,w-30,31)
+}
+
+// Quiet audio envelope drawn from cubic curves, scaled with the viewport.
+priv fn empty_art(c: Canvas, x: i32, y: i32, w: i32) needs { Win } {
+    let cx = (x+w/2).to_f32()
+    let cy = y.to_f32()
+    let scale = std.num.min(1.3f32,w.to_f32()/720.0)
+    for i in 0i32..19 {
+        let d = (i-9).to_f32()
+        let p = path()
+        let l = cx-276.0*scale
+        let r = cx+276.0*scale
+        let _ = Win.curve(p,l,cy,cx-138.0*scale,cy+d*0.2,cx-147.0*scale,cy-54.0+d*5.0,cx-61.0*scale,cy+4.0+d*1.6)
+        let _ = Win.curve(p,cx-61.0*scale,cy+4.0+d*1.6,cx+22.0*scale,cy+65.0-d*3.0,cx+47.0*scale,cy-63.0+d*3.0,cx+120.0*scale,cy-6.0+d*1.6)
+        let _ = Win.curve(p,cx+120.0*scale,cy-6.0+d*1.6,cx+168.0*scale,cy+20.0+d*1.5,cx+218.0*scale,cy,r,cy)
+        ink_path(c,p,tint(BG,tint(MINT,ICE,i.to_u32()*5),if i%3 == 0 { 36u32 } else { 22u32 }),1.0)
+        let _ = Win.free_path(p)
+    }
+    let p = rounded_path(cx-30.0,cy-30.0,60.0,60.0,17.0)
+    paint_gradient(c,p,y-30,60,color(0x23443f),color(0x152729))
+    ink_path(c,p,0x39635e,1.0)
+    let _ = Win.free_path(p)
+    symbol(c,17,x+w/2-30,y-30,60,60,0xe896,MINT)
+}

@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: MIT
+namespace app
+
+@repr(C)
+@derive(Copy)
+priv struct FramePoint { priv x: i32, priv y: i32 }
+
+@repr(C)
+@derive(Copy)
+priv struct FrameMargins { priv left: i32 = 0, priv right: i32 = 0, priv top: i32 = 1, priv bottom: i32 = 0 }
+
+priv shareable extern service FrameApi {
+    fn read(mut bounds: Box, src: u64) -> i32 = "CopyRect";
+    fn write(dst: u64, l: i32, t: i32, r: i32, b: i32) -> i32 = "SetRect";
+    fn local(hwnd: u64, mut p: FramePoint) -> i32 = "ScreenToClient";
+    fn zoomed(hwnd: u64) -> i32 = "IsZoomed";
+    fn extend(hwnd: u64, margins: FrameMargins) -> i32 = "DwmExtendFrameIntoClientArea";
+}
+
+priv fn frame_maximized(hwnd: u64) -> bool needs { FrameApi } {
+    FrameApi.zoomed(hwnd) != 0
+}
+
+priv fn start_frame(hwnd: u64) needs { Win, FrameApi } {
+    // DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND. Leave non-client
+    // rendering enabled for the system border, corner mask and shadow.
+    let _ = Win.attr(hwnd,33,Word { value: 2 },4)
+    let _ = FrameApi.extend(hwnd,FrameMargins {})
+    // SWP_FRAMECHANGED | NOACTIVATE | NOZORDER | NOMOVE | NOSIZE
+    let _ = Win.top(hwnd,0,0,0,0,0,0x37)
+}
+
+// Both forms of WM_NCCALCSIZE begin with a RECT. Let Windows reserve
+// the side and bottom resize borders, and reclaim just the title bar.
+// A maximized window extends beyond the work area on all four sides.
+priv fn frame_layout(hwnd: u64, wp: u64, lp: u64) -> Option<u64> needs { Win, FrameApi } {
+    let outer = Box {}
+    if lp == 0 || FrameApi.read(mut outer,lp) == 0 { return .None }
+    let result = Win.default_proc(hwnd,0x83,wp,lp)
+    let client = Box {}
+    if FrameApi.read(mut client,lp) == 0 || Win.minimized(hwnd) != 0 { return .Some(result) }
+    let inset = if frame_maximized(hwnd) { outer.b-client.b } else { 0i32 }
+    let top = outer.t+inset
+    if inset < 0 || top > client.b || client.l >= client.r { return .Some(result) }
+    if FrameApi.write(lp,client.l,top,client.r,client.b) == 0 { return .Some(result) }
+    .Some(0)
+}
+
+// GET_X_LPARAM and GET_Y_LPARAM sign-extend 16-bit screen coordinates.
+// Displays above or to the left of the primary monitor are common.
+priv fn frame_coord(word: u64) -> i32 {
+    let n = (word & 65535).to_i32()
+    if n > 32767 { n-65536 } else { n }
+}
+
+priv fn frame_zone(x: i32, y: i32, b: Box, scale: i32, zoomed: bool) -> Option<u64> {
+    // Preserve native hit testing for the remaining non-client edges.
+    if x < 0 || x >= b.r || y < 0 || y >= b.b { return .None }
+    if !zoomed && y < 2 {
+        if x < 6 { return .Some(13) } // HTTOPLEFT
+        if x >= b.r-6 { return .Some(14) } // HTTOPRIGHT
+        return .Some(12) // HTTOP
+    }
+    let width = (b.r*96+scale-1)/scale
+    let col = x*96/scale
+    if y*96/scale < 46 {
+        if col < width-138 { return .Some(2) } // HTCAPTION
+        // Windows 11 discovers the Snap layouts target via HTMAXBUTTON.
+        if col >= width-92 && col < width-46 { return .Some(9) }
+    }
+    .Some(1)
+}
+
+priv fn frame_proc(hwnd: u64, kind: u32, wp: u64, lp: u64) -> Option<u64> needs { Win, FrameApi } {
+    if kind == 0x24 && lp != 0 {
+        // WM_GETMINMAXINFO ends with two POINTs for min/max track size.
+        // Preserve the OS maximum so Snap and maximize keep working.
+        let limits = Box {}
+        if FrameApi.read(mut limits,lp+24) != 0 {
+            let _ = FrameApi.write(lp+24,790,552,limits.r,limits.b)
+            return .Some(0)
+        }
+    }
+    if kind == 0x83 { return frame_layout(hwnd,wp,lp) }
+    if kind == 0x84 { // WM_NCHITTEST
+        let p = FramePoint { x: frame_coord(lp), y: frame_coord(lp >> 16) }
+        let b = Box {}
+        if FrameApi.local(hwnd,mut p) == 0 || Win.size(hwnd,mut b) == 0 { return .None }
+        return frame_zone(p.x,p.y,b,ui_scale(hwnd,b),frame_maximized(hwnd))
+    }
+    if kind == 0x02e0 && lp != 0 { // WM_DPICHANGED, suggested screen rectangle
+        let b = Box {}
+        if FrameApi.read(mut b,lp) != 0 && b.r > b.l && b.b > b.t {
+            let _ = Win.top(hwnd,0,b.l,b.t,b.r-b.l,b.b-b.t,0x14)
+            return .Some(0)
+        }
+    }
+    .None
+}

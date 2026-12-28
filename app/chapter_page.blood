@@ -1,0 +1,143 @@
+namespace app
+
+priv fn chosen_model(p: Settings, provider: str) -> str {
+    if provider == "OpenRouter" { p.chapter_router.clone() }
+    else if provider == "API compatibile" { p.chapter_custom.clone() }
+    else if provider == "Codex" { p.chapter_codex.clone() }
+    else { p.chapter_claude.clone() }
+}
+priv fn endpoint(p: Settings, provider: str) -> str {
+    if provider == "OpenRouter" { ROUTER } else if provider == "API compatibile" { p.chapter_url.clone() } else { "" }
+}
+priv fn show_provider(mut s: Screen, provider: str) needs { Ui } {
+    s.service = provider.clone()
+    let _ = Ui.set_text(s.key_edit,wide("").view_of())
+    let _ = Ui.set_text(s.model_edit,wide(chosen_model(s.prefs,provider)).view_of())
+    let _ = Ui.set_text(s.url_edit,wide(endpoint(s.prefs,provider)).view_of())
+}
+priv fn save_provider(mut s: Screen) -> bool needs { Ui, Win, Sys } {
+    let model = read_input(s.model_edit).trim().clone()
+    let service = s.service.clone()
+    let url = if service == "API compatibile" { read_input(s.url_edit).trim().clone() } else { endpoint(s.prefs,service) }
+    if !valid_service(service,model,url) {
+        notice(mut s,"Controlla l’ID del modello e l’indirizzo completo del servizio")
+        return false
+    }
+    if api_target(service) {
+        let secret = read_input(s.key_edit).trim().clone()
+        if secret != "" && !store_key(url,secret) {
+            notice(mut s,"Windows non ha salvato la chiave. Controlla il valore inserito.")
+            return false
+        }
+        let _ = Ui.set_text(s.key_edit,wide("").view_of())
+    }
+    if service == "OpenRouter" { s.prefs.chapter_router = move model }
+    else if service == "API compatibile" { s.prefs.chapter_custom = move model; s.prefs.chapter_url = move url }
+    else if service == "Claude Code" { s.prefs.chapter_claude = move model }
+    else { s.prefs.chapter_codex = move model }
+    s.prefs.chapter_service = move service
+    true
+}
+priv fn choose_chapters(mut s: Screen, hwnd: u64, file: str, known_srt: str) needs { Win, Sys, Ui, ClipboardApi } {
+    if file == "" { return }
+    if !supports_embed(file) || !exists(file) { notice(mut s,"Scegli un video MP4, MOV, M4V o MKV"); return }
+    if exists(chapter_path(file)) { notice(mut s,"Esiste già una copia con i capitoli"); return }
+    for j in s.tasks {
+        if j.chapters && j.source == file && j.phase < COMPLETE { notice(mut s,"Capitoli già in coda"); return }
+    }
+    let service = s.prefs.chapter_service.clone()
+    let model = chosen_model(s.prefs,service)
+    let url = endpoint(s.prefs,service)
+    if !valid_service(service,model,url) { notice(mut s,"Configura il servizio in Capitoli"); return }
+    if service == "OpenRouter" && (read_key(url) ?? "") == "" { notice(mut s,"Aggiungi la chiave OpenRouter in Capitoli"); return }
+    let srt = known_srt.clone()
+    if !exists(srt) {
+        srt = ""
+        let base = stem(file)
+        for suffix in [".srt",".en.srt",".it.srt",".fr.srt",".es.srt",".de.srt",".pt.srt"] {
+            if exists("$base$suffix") {
+                if srt != "" { srt = ""; break }
+                srt = "$base$suffix"
+            }
+        }
+        if srt == "" { srt = choose_file(hwnd,"Scegli i sottotitoli SRT in UTF-8") }
+    }
+    if srt == "" { return }
+    if !std.text.ascii_lower_str(srt).ends_with(".srt") || !exists(srt) { notice(mut s,"Seleziona un file SRT"); return }
+    let name = if model == "" { "modello predefinito" } else { model.clone() }
+    let where_to = if url == "" { "WSL" } else { url.clone() }
+    let msg = "Inviare il testo di questi sottotitoli a $service ($name)?\n\n$srt\n\n$where_to\n\nIl servizio può applicare costi. Il video resta sul PC. La copia si chiamerà ${base_name(chapter_path(file))}."
+    if Win.alert(hwnd,wide(msg).view_of(),wide("Genera capitoli per argomento").view_of(),0x124) != 6 { return }
+    s.tasks.push(chapter_task(s.prefs.work_folder,file,srt,ChapterTarget { provider: service,model,url }))
+    change_page(mut s,hwnd,0)
+}
+priv fn chapter_click(mut s: Screen, hwnd: u64, id: u64) needs { Win, Ui, Sys, ClipboardApi } {
+    if id == 110 {
+        let name = pick(hwnd,["Claude Code","Codex","OpenRouter","API compatibile"],s.service)
+        if name != s.service { show_provider(mut s,name) }
+    } else if id == 111 { edit_focus(s.model_edit) }
+    else if id == 112 { edit_focus(s.url_edit) }
+    else if id == 113 { edit_focus(s.key_edit) }
+    else if id == 114 {
+        catalog_click(mut s,hwnd)
+    } else if id == 115 {
+        let url = if s.service == "OpenRouter" { ROUTER } else { read_input(s.url_edit).trim().clone() }
+        if !valid_service(s.service,"model",url) { notice(mut s,"Controlla l’indirizzo del servizio"); return }
+        if Win.alert(hwnd,wide("Rimuovere la chiave salvata per $url?").view_of(),wide("Chiave API").view_of(),0x124) == 6 {
+            let _ = Ui.set_text(s.key_edit,wide("").view_of())
+            notice(mut s,if store_key(url,"") { "Chiave rimossa" } else { "Rimozione non riuscita" })
+        }
+    } else if (id == 116 || id == 117) && save_provider(mut s) {
+        let _ = Ui.focus(hwnd)
+        if id == 116 { notice(mut s,"Impostazioni dei capitoli salvate") }
+        else { choose_chapters(mut s,hwnd,choose_file(hwnd,"Scegli il video da suddividere in capitoli"),"") }
+    }
+}
+priv fn chapter_field(c: Canvas, mut hits: Vec<Hit>, edit: u64, id: u64, x: i32, y: i32, w: i32, hint: str) needs { Win, Ui } {
+    let focused = Ui.focused() == edit
+    card(c,x,y,w,36,7,INPUT,if focused { MINT } else { BORDER })
+    let empty = Ui.len(edit) == 0
+    if !focused && empty { label(c,x+12,y,w-24,36,hint,6,MUTED,0) }
+    let _ = Ui.send(edit,0x30,c.fonts[0],0)
+    let _ = Win.top(edit,0,px(c,x+12),px(c,y+9),px(c,w-24),px(c,22),0x14)
+    let _ = Win.show(edit,if focused || !empty { 8i32 } else { 0i32 })
+    target(mut hits,id,x,y,w,36)
+}
+priv fn chapter_page(c: Canvas, s: Screen, mut hits: Vec<Hit>, x: i32, w: i32) needs { Win, Ui } {
+    let service = s.service
+    let custom = service == "API compatibile"
+    let api = api_target(service)
+    let left = x+155
+    let width = w-175
+    label(c,x,70,w-144,40,"Capitoli",3,PAPER,0)
+    action(c,s,mut hits,116,x+w-116,73,116,36,"Salva",0xe74e,false)
+    card(c,x,132,w,if api { 288i32 } else { 176i32 },12,PANEL,EDGE)
+    label(c,x+19,148,125,36,"Servizio",0,PAPER,0)
+    dropdown(c,s,mut hits,110,left,149,208,service)
+    if service == "OpenRouter" {
+        let label_text = if s.catalog_job.handle != 0 { "Caricamento…" } else if s.catalog.is_empty() { "Carica modelli" } else { "Scegli modello ▾" }
+        label(c,left+220,148,width-222,36,label_text,8,if s.hover == 114 { PAPER } else { MINT },2)
+        target(mut hits,114,left+220,148,width-222,36)
+    }
+    label(c,x+19,201,125,36,"Modello",0,PAPER,0)
+    chapter_field(c,mut hits,s.model_edit,111,left,201,width,if api { "ID esatto del modello" } else { "Predefinito della CLI" })
+    if api {
+        label(c,x+19,254,125,36,"Endpoint",0,PAPER,0)
+        if custom { chapter_field(c,mut hits,s.url_edit,112,left,254,width,"https://…/v1/chat/completions") }
+        else { label(c,left,254,width,36,ROUTER,6,SOFT,0) }
+        label(c,x+19,307,125,36,"Chiave API",0,PAPER,0)
+        chapter_field(c,mut hits,s.key_edit,113,left,307,width-96,"Lascia vuoto per mantenere la chiave")
+        label(c,x+w-112,307,90,36,"Rimuovi",8,if s.hover == 115 { RED } else { SOFT },2)
+        target(mut hits,115,x+w-112,307,90,36)
+        label(c,x+19,357,w-38,22,"Windows conserva la chiave per questo indirizzo in Gestione credenziali.",6,MUTED,0)
+        label(c,x+19,379,w-38,22,if custom { "API Chat Completions via HTTPS. Per localhost puoi usare HTTP senza chiave." } else { "Inserisci un ID o filtra il catalogo scrivendo parte del nome in Modello." },6,MUTED,0)
+    } else {
+        label(c,x+19,253,w-38,22,"Installa $service nella distribuzione WSL predefinita e accedi dal terminale.",6,MUTED,0)
+        label(c,x+19,275,w-38,22,"Per usare il modello della CLI, lascia vuoto il campo Modello.",6,MUTED,0)
+    }
+    let y = if api { 442i32 } else { 332i32 }
+    label(c,x,y,w,30,"Capitoli da sottotitoli SRT",4,PAPER,0)
+    label(c,x,y+34,w,24,"Prima dell’invio potrai verificare il file SRT e il servizio scelto.",0,SOFT,0)
+    label(c,x,y+58,w,24,"Il video con i capitoli sarà salvato accanto all’originale.",0,SOFT,0)
+    action(c,s,mut hits,117,x,y+96,192,42,"Scegli video…",0xe8b7,true)
+}

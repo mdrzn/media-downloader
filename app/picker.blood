@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT
+namespace app
+
+// OPENFILENAMEW x64. Explicit padding keeps every native pointer aligned.
+// Use a fixed global allocation while the modal system picker owns the buffer.
+@repr(C)
+priv struct FileDialog {
+    priv size: u32 = 152
+    priv align: u32 = 0
+    priv owner: u64
+    priv instance: u64 = 0
+    priv filter: u64 = 0
+    priv custom: u64 = 0
+    priv max_custom: u32 = 0
+    priv selected_filter: u32 = 0
+    priv file: u64
+    priv capacity: u32 = 32768
+    priv pad: u32 = 0
+    priv caption: u64 = 0
+    priv caption_len: u32 = 0
+    priv padding: u32 = 0
+    priv dir: u64 = 0
+    priv title: u64
+    // Explorer UI, keep CWD, existing file and path, hide read-only,
+    // don't dereference .lnk shortcuts or add files to recent documents.
+    // OFN_SHAREAWARE lets the picker return a name on a sharing violation.
+    priv flags: u32 = 0x029a580c
+    priv parts: u32 = 0
+    priv ext: u64 = 0
+    priv user: u64 = 0
+    priv hook: u64 = 0
+    priv template: u64 = 0
+    priv reserved: u64 = 0
+    priv flags_ex: u64 = 0
+}

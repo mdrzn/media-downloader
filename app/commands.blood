@@ -1,0 +1,63 @@
+namespace app
+
+priv fn valid_args(args: Vec<str>) -> bool {
+    if args.is_empty() { return true }
+    let op = args[0]
+    if args.len() == 1 { return op == "--quit" || op == "--settings" || op == "--pause" || op == "--resume" || op == "--check" || op == "--menu" || valid_url(op) }
+    if args.len() != 2 { return false }
+    if op == "--audio" || op == "--download" { return valid_url(args[1]) }
+    op == "--latest" || op == "--transcribe"
+}
+priv fn run_command(mut s: Screen, hwnd: u64, args: Vec<str>) needs { Sys, Win, Ui, std.sys.Fs } {
+    if !valid_args(args) || args.is_empty() { return }
+    let op = args[0]
+    if op == "--quit" { s.quit = true; return }
+    if op == "--menu" || op == "--settings" {
+        reveal(hwnd)
+        change_page(mut s,hwnd,if op == "--settings" { 3u64 } else { 0u64 })
+        return
+    }
+    if op == "--pause" || op == "--resume" {
+        s.prefs.paused = op == "--pause"
+        persist(mut s)
+        return
+    }
+    if op == "--check" { schedule_channels(mut s); return }
+    if op == "--latest" {
+        if s.watcher.child.handle != 0 || !s.watcher.queue.is_empty() { notice(mut s,"Controllo già in corso"); return }
+        for i in 0..s.prefs.channels.len() {
+            if std.text.ascii_lower_str(s.prefs.channels[i].name) == std.text.ascii_lower_str(args[1]) {
+                start_scan(mut s,i,true,false)
+                return
+            }
+        }
+        notice(mut s,"Canale non presente in elenco")
+        return
+    }
+    if op == "--transcribe" {
+        request_file(mut s,hwnd,args[1])
+        return
+    }
+    let audio = op == "--audio"
+    let url = if args.len() == 1 { op.clone() } else { args[1].clone() }
+    let subs = if audio { s.prefs.transcribe_audio } else { s.prefs.transcribe_video }
+    let _ = add_task(mut s,url,false,audio,subs)
+}
+
+// Only exchange a numeric request ID through the window message. Never pass
+// pointers between processes. Requests are read once from this user's profile.
+priv fn forward(hwnd: u64, root: str, args: Vec<str>) -> u8 needs { Sys, Win, std.sys.Fs } {
+    if hwnd == 0 { return 1 }
+    if args.is_empty() { let _ = Win.post(hwnd,0x8005,0,0); return 0 }
+    let id = now()
+    let path = "$root\\command-$id.json"
+    if !save(path,std.json.encode(args)) { return 2 }
+    if Win.post(hwnd,0x8006,id,0) == 0 { let _ = Sys.rm(wide(path).view_of()); return 3 }
+    0
+}
+priv fn receive_command(mut s: Screen, hwnd: u64, id: u64) needs { Sys, Win, Ui, std.sys.Fs } {
+    let path = "${s.root}\\command-$id.json"
+    let text = load(path)
+    if Sys.rm(wide(path).view_of()) == 0 { return }
+    if (try std.json.decode<Vec<str>>(text)) is .Ok(args) { run_command(mut s,hwnd,args) }
+}

@@ -1,0 +1,209 @@
+namespace app
+
+priv fn change_page(mut s: Screen, hwnd: u64, page: u64) needs { Ui } {
+    let _ = Ui.focus(hwnd)
+    if page == 4 { show_provider(mut s,s.prefs.chapter_service.clone()) }
+    else if s.page == 4 { let _ = Ui.set_text(s.key_edit,wide("").view_of()) }
+    s.page = page
+    s.offset = 0
+    s.hover = 0
+    s.pressed = 0
+}
+priv fn edit_focus(edit: u64) needs { Win, Ui } {
+    let _ = Win.show(edit,8)
+    let _ = Ui.focus(edit)
+    let _ = Ui.send(edit,0xb1,0,std.u64.MAX)
+}
+priv fn reveal(hwnd: u64) needs { Win } {
+    let _ = Win.show(hwnd,if Win.minimized(hwnd) != 0 { 9i32 } else { 5i32 })
+    let _ = Win.focus(hwnd)
+}
+priv fn request_download(mut s: Screen, hwnd: u64) needs { Win, Ui, Sys, std.sys.Fs } {
+    let value = read_input(s.edit).trim().clone()
+    let audio = s.prefs.audio
+    let subs = if audio { s.prefs.transcribe_audio } else { s.prefs.transcribe_video }
+    if add_task(mut s,value,false,audio,subs) {
+        let _ = Ui.set_text(s.edit,wide("").view_of())
+        let _ = Ui.focus(hwnd)
+    }
+}
+priv fn request_file(mut s: Screen, hwnd: u64, file: str) needs { Win, Sys, Ui, std.sys.Fs } {
+    if file == "" { return }
+    if add_task(mut s,file,true,false,true) { change_page(mut s,hwnd,0) }
+}
+priv fn choose_quality(mut s: Screen, hwnd: u64) needs { Win, Ui } {
+    if s.prefs.audio {
+        let choices = ["mp3","m4a","opus","best"]
+        let index = select_menu(hwnd,["MP3","M4A","Opus","Originale"],format_name(s.prefs))
+        if index != 0 { s.prefs.audio_format = choices[index-1].clone() }
+    } else {
+        let choices = [0u64,2160,1440,1080,720,480]
+        let index = select_menu(hwnd,["Migliore","2160p","1440p","1080p","720p","480p"],format_name(s.prefs))
+        if index != 0 { s.prefs.max_height = choices[index-1] }
+    }
+}
+priv fn channel_action(mut s: Screen, hwnd: u64, id: u64) needs { Sys, Win, Ui } {
+    if id == 60 {
+        if s.prefs.paused { notice(mut s,"Riprendi la coda prima di controllare i canali"); return }
+        schedule_channels(mut s)
+        if s.watcher.queue.is_empty() && s.watcher.child.handle == 0 { notice(mut s,"Attiva almeno un canale per controllarlo") }
+    } else if id == 61 {
+        let .Some(ch) = new_channel(read_input(s.channel_edit)) else { notice(mut s,"Inserisci il link di un canale Twitch o Kick"); return }
+        for item in s.prefs.channels {
+            if item.name == ch.name && item.platform == ch.platform { notice(mut s,"Questo canale è già in elenco"); return }
+        }
+        if !s.whisper_ok && !s.cohere_ok { ch.transcribe = false }
+        s.prefs.channels.push(move ch)
+        s.offset = s.prefs.channels.len()-1
+        let _ = Ui.set_text(s.channel_edit,wide("").view_of())
+        let _ = Ui.focus(hwnd)
+        notice(mut s,"Canale aggiunto. Attivalo per iniziare i controlli.")
+    } else if id == 62 {
+        let mins = [15u64,30,60,120,240]
+        let n = select_menu(hwnd,["15 min","30 min","60 min","120 min","240 min"],"${s.prefs.check_minutes} min")
+        if n != 0 { s.prefs.check_minutes = mins[n-1]; s.watcher.next = Win.clock()+mins[n-1]*60000 }
+    } else if id >= 500 {
+        let i = (id-500)/3
+        if i >= s.prefs.channels.len() { return }
+        if (id-500)%3 == 0 {
+            s.prefs.channels[i].enabled = !s.prefs.channels[i].enabled
+            if s.prefs.channels[i].enabled { s.watcher.queue.push(i) }
+        } else {
+            let item = s.prefs.channels[i]
+            let n = select_menu(hwnd,["Scarica l’ultimo VOD concluso",if item.audio { "Passa a video" } else { "Solo audio" },
+                if item.transcribe { "Disattiva sottotitoli" } else { "Attiva sottotitoli" },"-","Rimuovi canale"],"")
+            if n == 2 { s.prefs.channels[i].audio = !s.prefs.channels[i].audio }
+            if n == 3 { s.prefs.channels[i].transcribe = !s.prefs.channels[i].transcribe }
+            if n == 1 || n == 5 {
+                if s.watcher.child.handle != 0 || !s.watcher.queue.is_empty() { notice(mut s,"Attendi la fine del controllo"); return }
+                if n == 5 { if (try s.prefs.channels.remove(i)) is .Err(_) { return } } else { start_scan(mut s,i,true,false) }
+            }
+        }
+    }
+}
+priv fn settings_action(mut s: Screen, hwnd: u64, id: u64) needs { Sys, Win, Ui, ClipboardApi } {
+    if id <= 72 {
+        let folder = choose_folder(hwnd)
+        if folder == "" { return }
+        if id == 70 { s.prefs.other_folder = move folder }
+        else if id == 71 { s.prefs.stream_folder = move folder }
+        else { s.prefs.work_folder = move folder }
+    } else if id == 73 {
+        let n = select_menu(hwnd,["Cohere 2B","Cohere su Twitch","Whisper"],engine(s.prefs))
+        if n != 0 { s.prefs.transcription_engine = ["cohere","cohere_twitch","whisper"][n-1].clone() }
+    } else if id == 74 {
+        s.prefs.cohere_language = pick(hwnd,["en","it","es","fr","de","pt","nl","pl","el","ja","ko","zh","ar","vi"],s.prefs.cohere_language)
+    } else if id == 75 {
+        s.prefs.language = pick(hwnd,["auto","en","it","es","fr","de","pt","nl","pl","el","ja","ko","zh","ar","vi","ru"],s.prefs.language)
+    } else if id == 76 { s.prefs.embed_subtitles = !s.prefs.embed_subtitles }
+    else if id == 77 {
+        let n = select_menu(hwnd,["1","2","3","4","5","6"],"${s.prefs.parallel_downloads}")
+        if n != 0 { s.prefs.parallel_downloads = n }
+    } else if id == 78 {
+        if s.prefs.clipboard { let _ = Ui.unlisten(hwnd); s.prefs.clipboard = false }
+        else { s.prefs.clipboard = Ui.listen(hwnd) != 0 }
+    } else if id == 79 {
+        if s.prefs.hotkey_on { let _ = Ui.unkey(hwnd,1); s.prefs.hotkey_on = false }
+        else {
+            s.prefs.hotkey_on = Ui.hotkey(hwnd,1,0x4003,68) != 0
+            if !s.prefs.hotkey_on { notice(mut s,"Ctrl + Alt + D è già in uso da un’altra app") }
+        }
+    } else if id == 80 { s.prefs.notify_success = !s.prefs.notify_success }
+    else if id == 81 { s.prefs.minimize_to_tray = !s.prefs.minimize_to_tray }
+    else if id == 82 { open_dir(hwnd,s.tools) }
+    else if id == 83 {
+        let path = choose_file(hwnd,"Seleziona un file cookies.txt in formato Netscape")
+        if path != "" { s.prefs.cookies_file = move path; s.prefs.use_cookies = true }
+    }
+    else if id == 84 {
+        if s.prefs.use_cookies { s.prefs.use_cookies = false }
+        else if exists(s.prefs.cookies_file) { s.prefs.use_cookies = true }
+        else { notice(mut s,"Seleziona prima un file cookies.txt") }
+    }
+    else if id == 96 { open_dir(hwnd,s.root) }
+}
+priv fn job_action(mut s: Screen, hwnd: u64, id: u64) needs { Sys, Win, Ui, std.sys.Fs, ClipboardApi } {
+    let i = (id-1000)/3
+    if i >= s.tasks.len() { return }
+    let p = s.tasks[i].phase
+    if p < COMPLETE {
+        if (id-1000)%3 == 1 { cancel(mut s,i); notice(mut s,"Lavoro annullato") }
+        else { open_dir(hwnd,s.tasks[i].dir) }
+        return
+    }
+    let n = if (id-1000)%3 == 0 && p == COMPLETE { 1u64 } else {
+        let ready = p == COMPLETE && !s.tasks[i].chapters && supports_embed(s.tasks[i].file)
+        select_menu(hwnd,["Apri cartella",if s.tasks[i].chapters { "Configura capitoli" } else if p == COMPLETE { "Ripeti lavoro" } else { "Riprova" },
+            "Apri cartella dei log",if ready { "Genera capitoli…" } else { "-" },"Rimuovi dall’elenco"],"")
+    }
+    if n == 1 {
+        let folder = if s.tasks[i].file != "" { parent(s.tasks[i].file) } else { s.tasks[i].target.clone() }
+        open_dir(hwnd,folder)
+    }
+    if n == 2 {
+        if s.tasks[i].chapters { change_page(mut s,hwnd,4); return }
+        if p == COMPLETE {
+            let src = s.tasks[i].source.clone()
+            let local = s.tasks[i].local
+            let audio = s.tasks[i].audio
+            let subs = s.tasks[i].subtitles
+            let _ = add_task(mut s,src,local,audio,subs)
+        } else {
+            s.tasks[i].phase = s.tasks[i].retry
+            if s.tasks[i].phase == SPEECH && !exists(temp_audio(s.tasks[i])) { s.tasks[i].phase = EXTRACT }
+            s.tasks[i].detail = ""
+        }
+        change_page(mut s,hwnd,0)
+    }
+    if n == 4 {
+        let j = s.tasks[i].clone()
+        let file = if exists(j.media) { j.media.clone() } else { j.file.clone() }
+        choose_chapters(mut s,hwnd,file,j.srt)
+    }
+    if n == 3 { open_dir(hwnd,s.tasks[i].dir) }
+    if n == 5 { if (try s.tasks.remove(i)) is .Err(_) { return } }
+}
+priv fn click(mut s: Screen, hwnd: u64, id: u64) needs { Sys, Win, Ui, FrameApi, ClipboardApi, std.sys.Fs } {
+    if id == 0 { let _ = Ui.focus(hwnd); return }
+    if id == 1 { let _ = Win.show(hwnd,6); return }
+    if id == 2 { let _ = Win.show(hwnd,if frame_maximized(hwnd) { 9i32 } else { 3i32 }); return }
+    if id == 3 {
+        if s.tray && s.prefs.minimize_to_tray { let _ = Win.show(hwnd,0) } else { s.quit = true }
+        return
+    }
+    if id >= 10 && id <= 14 { change_page(mut s,hwnd,id-10); return }
+    if id == 20 || id == 21 {
+        let dir = if id == 20 { s.prefs.other_folder.clone() } else { s.prefs.stream_folder.clone() }
+        if exists(dir) { open_dir(hwnd,dir) } else { notice(mut s,"Cartella non disponibile") }
+        return
+    }
+    if id == 30 || id == 31 {
+        let edit = if s.page == 2 { s.channel_edit } else { s.edit }
+        if id == 31 {
+            if Ui.len(edit) == 0 { let _ = Ui.set_text(edit,wide(paste_query(hwnd)).view_of()) }
+            else { let _ = Ui.set_text(edit,wide("").view_of()) }
+        }
+        edit_focus(edit)
+        return
+    }
+    if id == 32 { request_file(mut s,hwnd,choose_file(hwnd,"Trascrivi un file audio o video")); return }
+    if id == 33 { request_download(mut s,hwnd); return }
+    if id == 34 || id == 35 { s.prefs.audio = id == 35 }
+    if id == 36 { choose_quality(mut s,hwnd) }
+    if id == 37 {
+        if s.prefs.audio { s.prefs.transcribe_audio = !s.prefs.transcribe_audio }
+        else { s.prefs.transcribe_video = !s.prefs.transcribe_video }
+    }
+    if id == 38 { change_page(mut s,hwnd,3); return }
+    if id == 39 { s.prefs.paused = !s.prefs.paused }
+    if id == 40 {
+        if Win.alert(hwnd,wide("Rimuovere i lavori conclusi dalla cronologia? I file restano sul disco.").view_of(),wide("Cronologia").view_of(),0x124) == 6 {
+            s.tasks.retain { j => j.phase < COMPLETE }
+        }
+    }
+    if id >= 110 && id <= 117 { chapter_click(mut s,hwnd,id) }
+    else if id >= 1000 { job_action(mut s,hwnd,id) }
+    else if id >= 500 || (id >= 60 && id <= 62) { channel_action(mut s,hwnd,id) }
+    else if id >= 70 && id <= 96 { settings_action(mut s,hwnd,id) }
+    persist(mut s)
+}

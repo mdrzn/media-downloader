@@ -1,0 +1,45 @@
+namespace app
+
+// Command-line runner, isolated from the interactive queue. Useful for repeatable
+// validation with a local HTTP server and a disposable output directory.
+priv fn batch(args: Vec<str>) -> u8 needs { Win, Sys, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    if args.len() == 5 && args[0] == "--batch" && args[2] == "chapter-test" && args[3].starts_with("http://127.0.0.1:") {
+        let s = Screen { root: store_dir(), exe: path_of_exe(), tools: engine_tools(), prefs: Settings {} }
+        if !exists(args[1]) || parent(args[4]) != args[1] { return 64 }
+        s.tasks.push(chapter_task(args[1],args[4],"${stem(args[4])}.en.srt",ChapterTarget { provider: "API compatibile",model: "fixture",url: args[3].clone() }))
+        let job = launch_task(mut s.tasks[0],s.tools,s.exe,s.root,s.prefs)
+        if job.handle == 0 { return 65 }
+        defer stop(mut job)
+        let code = 1u32
+        if Sys.wait(job.handle,60000) != 0 || Sys.status(job.handle,mut code) == 0 { return 66 }
+        finish_stage(mut s.tasks[0],code,"")
+        return if s.tasks[0].phase == COMPLETE { 0u8 } else { code.to_u8() }
+    }
+    if args.len() != 4 || !exists(args[1]) { return 64 }
+    let root = "${args[1]}\\session-${now()}"
+    if !mkdir(root) { return 65 }
+    let s = Screen { root: root.clone(), exe: path_of_exe(), tools: engine_tools(), prefs: Settings {
+        work_folder: root.clone(), other_folder: args[1].clone(), stream_folder: args[1].clone(),
+        transcription_engine: if args[2] == "whisper" { "whisper" } else { "cohere" }
+    } }
+    let mode = args[2]
+    let local = mode == "cohere" || mode == "whisper"
+    if !local && mode != "video" && mode != "audio" && mode != "embed" && mode != "cancel" && mode != "download" { return 64 }
+    if mode == "embed" {
+        let file = args[3].clone()
+        if parent(file) != args[1] || !exists(file) || !exists("${stem(file)}.en.srt") { return 65 }
+        s.tasks.push(Task { id: now(), dir: root.clone(), file: file.clone(), title: "Test", source: file.clone(), lang: "en", target: args[1].clone(), srt: "${stem(file)}.en.srt", phase: EMBED })
+    } else if !add_task(mut s,args[3],local,mode == "audio",local || mode == "download") { return 65 }
+    let _ = pump(mut s,0)
+    if mode == "cancel" {
+        if s.running.is_empty() { return 66 }
+        cancel(mut s,0)
+        return if s.running.is_empty() && s.tasks[0].phase == CANCELED { 0u8 } else { 67u8 }
+    }
+    while s.tasks[0].phase < COMPLETE && !s.save_error {
+        Win.sleep_ms(120)
+        let _ = pump(mut s,0)
+    }
+    if (try std.sys.Stdio.write_out("${std.json.encode(s.tasks)}\n")) is .Err(_) { return 70 }
+    if s.tasks[0].phase == COMPLETE { 0 } else { 1 }
+}
