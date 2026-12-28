@@ -1,6 +1,5 @@
-# Media Downloader per Windows
+# Media Downloader per Windows <a href="https://github.com/mdrzn/media-downloader/releases"><img align="right" height="20" src="https://img.shields.io/github/downloads/mdrzn/media-downloader/total?label=download&amp;color=26af92" alt="Download delle release"></a>
 
-[![Download delle release](https://img.shields.io/github/downloads/mdrzn/media-downloader/total?label=download&color=26af92)](https://github.com/mdrzn/media-downloader/releases)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-2870b8)](https://github.com/mdrzn/media-downloader/releases/latest)
 [![Licenza](https://img.shields.io/badge/licenza-GPL--3.0--or--later-79889a)](LICENSE)
 
