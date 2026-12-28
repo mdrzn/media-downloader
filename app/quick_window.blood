@@ -1,0 +1,216 @@
+namespace app
+
+priv const QUICK_W: i32 = 456
+priv const QUICK_TOP: i32 = 82
+
+priv fn quick_room(q: Quick) -> i32 { (q.area.b-q.area.t-16)*96/q.dpi }
+priv fn quick_origin(area: Box, pt: FramePoint, width: i32, height: i32) -> FramePoint {
+    let x = std.num.max(area.l+6,std.num.min(pt.x-width+30,area.r-width-6))
+    let below = pt.y < area.t+(area.b-area.t)/2
+    let y = if below { pt.y+6 } else { pt.y-height-6 }
+    FramePoint { x, y: std.num.max(area.t+6,std.num.min(y,area.b-height-6)) }
+}
+priv fn quick_layout(mut s: Screen) needs { Sys, Win } {
+    let rows = quick_rows(s,quick_room(s.quick))
+    let y = QUICK_TOP
+    for i in 0..rows.len() {
+        rows[i].y = y
+        y += rows[i].height
+    }
+    let dpi = s.quick.dpi
+    let w = (QUICK_W*dpi+95)/96
+    let h = ((y+9)*dpi+95)/96
+    let pos = quick_origin(s.quick.area,s.quick.anchor,w,h)
+    let _ = Win.top(s.quick.hwnd,std.u64.MAX,pos.x,pos.y,w,h,0x10)
+    s.quick.rows = move rows
+    s.quick.next_paint = Win.clock()+900
+}
+priv fn quick_open(mut s: Screen, hwnd: u64) needs { Sys, Ui, Win } {
+    let menu = s.quick.hwnd
+    if menu == 0 { reveal(hwnd); return }
+    let pt = FramePoint { x: 0, y: 0 }
+    let _ = Ui.mouse(mut pt)
+    let near = Box { l: pt.x, t: pt.y, r: pt.x+1, b: pt.y+1 }
+    let info = MonitorDetails {}
+    if Ui.display(Ui.monitor(near,2),mut info) == 0 { info.work = Box { r: Win.metric(0), b: Win.metric(1) } }
+    s.quick.anchor = pt
+    s.quick.area = info.work
+    s.quick.mode = 0
+    s.quick.hover = 0
+    s.quick.pressed = 0
+    s.quick.offset = 0
+    s.quick.keyboard = false
+    // Move the hidden window across monitors before reading the destination DPI.
+    let _ = Win.top(menu,0,pt.x,pt.y,1,1,0x14)
+    let fit = std.num.min((info.work.r-info.work.l-16)*96/QUICK_W,(info.work.b-info.work.t-16)*96/530)
+    s.quick.dpi = std.num.max(48i32,std.num.min(Win.dpi(menu).to_i32(),fit))
+    quick_layout(mut s)
+    let _ = Win.show(menu,5)
+    let _ = Win.focus(menu)
+    let _ = Ui.focus(menu)
+}
+priv fn quick_hit(q: Quick, x: i32, y: i32) -> u64 {
+    if x < 6 || x >= QUICK_W-6 { return 0 }
+    if y >= 7 && y < QUICK_TOP-7 { return 12 }
+    for row in q.rows { if y >= row.y && y < row.y+row.height { return row.id } }
+    0
+}
+priv fn quick_nav(q: Quick, down: bool) -> u64 {
+    let ids: Vec<u64> = []
+    let pos = 0u64
+    for row in q.rows {
+        if row.id == 0 { continue }
+        ids.push(row.id)
+        if q.hover == row.id { pos = ids.len() }
+    }
+    if ids.is_empty() { return 0 }
+    if down { return ids[pos%ids.len()] }
+    if pos <= 1 { return ids[ids.len()-1] }
+    ids[pos-2]
+}
+priv fn quick_paint(s: Screen, mut surface: Surface) needs { Win, Ui } {
+    let hwnd = s.quick.hwnd
+    let b = Box {}
+    if Win.size(hwnd,mut b) == 0 || b.r < 10 || b.b < 10 { return }
+    let dest = Win.get_dc(hwnd)
+    if dest == 0 { return }
+    defer { let _ = Win.release(hwnd,dest) }
+    let scale = s.quick.dpi
+    if !surface_for(mut surface,hwnd,dest,b,scale) { return }
+    let c = Canvas { full: QUICK_W, maximized: false, g: surface.gfx, dc: surface.dc, dpi: scale, w: QUICK_W, h: (b.b*96+scale-1)/scale }
+    if surface.fonts.is_empty() { load_fonts(mut c); surface.fonts = c.fonts.clone() } else { c.fonts = surface.fonts.clone() }
+    fill(c,0,0,c.w+1,c.h+1,BORDER)
+    fill(c,1,1,c.w-2,c.h-2,RAIL)
+    let hover = s.quick.hover
+    if hover == 12 { tile(c,8,7,c.w-16,62,9,HOVER) }
+    mark(c,19,23)
+    label(c,60,13,185,26,"Media Downloader",12,PAPER,0)
+    label(c,60,39,c.w-85,22,channel_status(s),6,MUTED,0)
+    let status = quick_status(s)
+    let col = if s.save_error || !s.available { RED } else if s.prefs.paused { AMBER } else { MINT }
+    let n = std.num.min(170i32,measure(c,status,2))
+    tile(c,c.w-n-48,14,n+30,24,12,tint(RAIL,col,13))
+    dot(c,c.w-n-38,23,6,col)
+    label(c,c.w-n-26,14,n,24,status,2,col,0)
+    hairline(c,17,75,c.w-34,EDGE)
+    for row in s.quick.rows {
+        let y = row.y
+        let h = row.height
+        if row.id == 0 {
+            if row.text == "" { hairline(c,17,y+6,c.w-34,EDGE) }
+            else { label(c,20,y+2,c.w-40,h-2,row.text,2,MUTED,0) }
+            continue
+        }
+        let hot = hover == row.id
+        if hot { tile(c,8,y+1,c.w-16,h-2,7,if s.quick.pressed == row.id { 0x30414eu32 } else { HOVER }) }
+        let color = if hot { if row.id == 11 { RED } else { MINT } } else { row.tint }
+        glyph(c,17,y,24,h,row.icon,color)
+        let width = if row.right == "" { 0i32 } else { std.num.min(148i32,measure(c,row.right,6)+16) }
+        label(c,51,y,c.w-74-width,h,row.text,if row.id >= 10000 { 6u64 } else { 0u64 },PAPER,0)
+        if row.right == "›" { symbol(c,14,c.w-40,y,24,h,0xe76c,color) }
+        else { label(c,c.w-20-width,y,width,h,row.right,6,if hot { PAPER } else { MUTED },2) }
+    }
+    let _ = Win.set_buffer(hwnd,-21,surface.dc)
+    let _ = Win.blit(dest,0,0,b.r,b.b,surface.dc,0,0,0x00cc0020)
+}
+priv fn show_file(file: str) -> bool needs { Sys, Ui } {
+    if !exists(file) { return false }
+    let item = 0u64
+    if Ui.parse_path(wide(file).view_of(),0,mut item,0,0) < 0 || item == 0 { return false }
+    defer Ui.free(item)
+    Ui.select_file(item,0,0,0) >= 0
+}
+priv fn quick_action(mut s: Screen, hwnd: u64, id: u64) needs { Sys, Win, Ui, FrameApi, ClipboardApi, std.sys.Fs } {
+    let menu = s.quick.hwnd
+    if id == 0 { return }
+    if id == 4 || id == 6 || id == 90 || id == 91 || id == 92 {
+        if id == 91 || id == 92 {
+            let count = std.num.max(1i32,(quick_room(s.quick)-310)/34).to_u64()
+            if id == 91 { s.quick.offset -= std.num.min(s.quick.offset,count) } else { s.quick.offset += count }
+        } else {
+            s.quick.mode = if id == 4 { 1u64 } else if id == 6 { 2u64 } else { 0u64 }
+            s.quick.offset = 0
+        }
+        s.quick.hover = 0
+        quick_layout(mut s)
+        if s.quick.keyboard { s.quick.hover = quick_nav(s.quick,true) }
+        return
+    }
+    if id == 5 {
+        click(mut s,hwnd,39)
+        s.quick.next_tip = 0
+        quick_layout(mut s)
+        return
+    }
+    let _ = Win.show(menu,0)
+    if id == 11 { s.quit = true; return }
+    s.notice = ""
+    if id == 9 { click(mut s,hwnd,60) }
+    else if id >= 10000 {
+        let idx = id-10000
+        if idx >= s.tasks.len() { return }
+        if s.tasks[idx].phase != COMPLETE { reveal(hwnd); change_page(mut s,hwnd,0); return }
+        if show_file(recent_path(s.tasks[idx])) { return }
+        notice(mut s,ui(s.it,"This file has moved or is unavailable","File spostato o non disponibile"))
+    } else if id >= 1000 {
+        let idx = id-1000
+        if idx >= s.prefs.channels.len() { return }
+        if s.watcher.child.handle != 0 || !s.watcher.queue.is_empty() { notice(mut s,ui(s.it,"A check is already running","Controllo già in corso")) }
+        else { start_scan(mut s,idx,true,false); return }
+    } else if id >= 20 && id <= 23 {
+        let dirs = [s.prefs.other_folder.clone(),s.prefs.stream_folder.clone(),s.prefs.work_folder.clone(),s.root.clone()]
+        let folder = dirs[id-20]
+        if exists(folder) { open_dir(hwnd,folder); return }
+        notice(mut s,ui(s.it,"Folder unavailable","Cartella non disponibile"))
+    } else {
+        reveal(hwnd)
+        if id == 1 { change_page(mut s,hwnd,0); edit_focus(s.edit) }
+        if id == 2 { click(mut s,hwnd,32) }
+        if id == 3 { change_page(mut s,hwnd,4) }
+        if id == 7 { change_page(mut s,hwnd,3) }
+        if id == 8 { change_page(mut s,hwnd,2) }
+        if id == 10 { change_page(mut s,hwnd,1) }
+        return
+    }
+    if s.notice != "" { let _ = tray(hwnd,1,s.notice) }
+}
+priv fn quick_input(mut s: Screen, hwnd: u64, m: Msg) needs { Sys, Win, Ui, FrameApi, ClipboardApi, std.sys.Fs } {
+    let k = m.kind
+    if k == 15 { let _ = Win.validate(m.hwnd,0); return }
+    if k == 0x100 {
+        let key = m.wp
+        s.quick.keyboard = true
+        if key == 27 || key == 37 {
+            if s.quick.mode == 0 { let _ = Win.show(m.hwnd,0) } else { quick_action(mut s,hwnd,90) }
+        } else if key == 38 || key == 40 || key == 9 {
+            s.quick.hover = quick_nav(s.quick,key != 38)
+        } else if key == 13 || key == 32 || (key == 39 && (s.quick.hover == 4 || s.quick.hover == 6)) {
+            let id = s.quick.hover
+            if (m.lp & 0x40000000) == 0 { quick_action(mut s,hwnd,id) }
+        } else if Win.check_key(17) < 0 {
+            let id = if key == 76 { 1u64 } else if key == 79 { 2u64 } else if key == 53 { 3u64 }
+                else if key == 188 { 7u64 } else if key == 51 { 8u64 } else if key == 50 { 10u64 } else if key == 81 { 11u64 } else { 0u64 }
+            quick_action(mut s,hwnd,id)
+        }
+        return
+    }
+    if k == 0x2a3 { s.quick.hover = 0; s.quick.pressed = 0; return }
+    if k == 0x200 || k == 0x201 || k == 0x202 {
+        let id = quick_hit(s.quick,frame_coord(m.lp)*96/s.quick.dpi,frame_coord(m.lp >> 16)*96/s.quick.dpi)
+        s.quick.hover = id
+        s.quick.keyboard = false
+        if k == 0x200 {
+            let track = MouseTrack { hwnd: m.hwnd }
+            let _ = Win.watch(mut track)
+            let _ = Win.set_cursor(Win.cursor(0,if id == 0 { 32512u64 } else { 32649u64 }))
+        } else if k == 0x201 { s.quick.pressed = id }
+        else {
+            let act = s.quick.pressed == id
+            s.quick.pressed = 0
+            if act { quick_action(mut s,hwnd,id) }
+        }
+        return
+    }
+    let _ = Win.translate(m)
+    let _ = Win.dispatch(m)
+}

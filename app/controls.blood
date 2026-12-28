@@ -22,6 +22,11 @@ priv shareable extern service Ui {
     fn bk(dc: u64, col: u32) -> u32 = "SetBkColor";
     fn popup() -> u64 = "CreatePopupMenu";
     fn item(h: u64, flags: u32, id: u64, @ptr label: [u16]) -> i32 = "AppendMenuW";
+    fn monitor(bounds: Box, flags: u32) -> u64 = "MonitorFromRect";
+    fn display(monitor: u64, mut data: MonitorDetails) -> i32 = "GetMonitorInfoW";
+    fn local_time(mut data: LocalTime) = "GetLocalTime";
+    fn parse_path(@ptr path: [u16], context: u64, mut item: u64, flags: u32, attributes: u64) -> i32 = "SHParseDisplayName";
+    fn select_file(item: u64, count: u32, items: u64, flags: u32) -> i32 = "SHOpenFolderAndSelectItems";
     fn mouse(mut point: FramePoint) -> i32 = "GetCursorPos";
     fn track(h: u64, flags: u32, x: i32, y: i32, reserved: i32, hwnd: u64, rect: u64) -> u32 = "TrackPopupMenu";
     fn destroy(h: u64) -> i32 = "DestroyMenu";
@@ -70,12 +75,12 @@ priv fn choose_file(hwnd: u64, caption: str) -> str needs { Win, ClipboardApi } 
     while n < 32768 && dest[n] != 0 { n += 1 }
     std.utf16.utf16_to_utf8_strict(dest[0..n]) ?? ""
 }
-priv fn choose_folder(hwnd: u64) -> str needs { Ui, Win, ClipboardApi } {
+priv fn choose_folder(hwnd: u64, it: bool) -> str needs { Ui, Win, ClipboardApi } {
     let display = ClipboardApi.alloc(0x40,2048)
     if display == 0 { return "" }
     defer { let _ = ClipboardApi.free(display) }
     let name: [u16;80] = [0u16;80]
-    let title = Win.address(mut name[0..80],wide("Scegli una cartella").view_of(),80)
+    let title = Win.address(mut name[0..80],wide(ui(it,"Choose a folder","Scegli una cartella")).view_of(),80)
     let b = Browse { owner: hwnd, display, title }
     let item = Ui.browse(mut b)
     if item == 0 { return "" }

@@ -24,14 +24,14 @@ priv fn run_command(mut s: Screen, hwnd: u64, args: Vec<str>) needs { Sys, Win, 
     }
     if op == "--check" { schedule_channels(mut s); return }
     if op == "--latest" {
-        if s.watcher.child.handle != 0 || !s.watcher.queue.is_empty() { notice(mut s,"Controllo già in corso"); return }
+        if s.watcher.child.handle != 0 || !s.watcher.queue.is_empty() { notice(mut s,ui(s.it,"A check is already running","Controllo già in corso")); return }
         for i in 0..s.prefs.channels.len() {
             if std.text.ascii_lower_str(s.prefs.channels[i].name) == std.text.ascii_lower_str(args[1]) {
                 start_scan(mut s,i,true,false)
                 return
             }
         }
-        notice(mut s,"Canale non presente in elenco")
+        notice(mut s,ui(s.it,"Channel not found","Canale non presente in elenco"))
         return
     }
     if op == "--transcribe" {

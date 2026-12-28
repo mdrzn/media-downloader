@@ -1,0 +1,57 @@
+namespace app
+
+// UI preferences never alter the language used by the speech models.
+priv fn italian(choice: str, language: u16) -> bool {
+    choice == "it" || (choice == "auto" && (language & 0x03ff) == 16)
+}
+priv fn ui(it: bool, english: str, italiano: str) -> str {
+    if it { italiano.clone() } else { english.clone() }
+}
+priv fn service_name(it: bool, provider: str) -> str {
+    // The provider field is also part of the v2.0 queue and CLI protocol.
+    if provider == "API compatibile" { ui(it,"Compatible API","API compatibile") } else { provider.clone() }
+}
+
+// v2.0 persisted Italian status strings. Localize app-generated messages on display.
+// Filenames, provider responses and tool diagnostics are never passed through the dictionary.
+priv fn status_text(it: bool, value: str) -> str {
+    if value == "Could not start" || value == "Avvio non riuscito" { return ui(it,"Could not start","Avvio non riuscito") }
+    if value == "Checking…" || value == "Controllo…" { return ui(it,"Checking…","Controllo…") }
+    if value == "Check available disk space" || value == "Controlla lo spazio disponibile" { return ui(it,"Check available disk space","Controlla lo spazio disponibile") }
+    if value == "No new VODs" || value == "Nessun nuovo VOD" { return ui(it,"No new VODs","Nessun nuovo VOD") }
+    if value == "Check failed" || value == "Controllo fallito" { return ui(it,"Check failed","Controllo fallito") }
+    if value == "Live status unknown" || value == "Stato live sconosciuto" { return ui(it,"Live status unknown","Stato live sconosciuto") }
+    if value == "Chapter generation was interrupted. Request it again to continue." || value == "Capitoli interrotti. Richiedi di nuovo la generazione." { return ui(it,"Chapter generation was interrupted. Request it again to continue.","Capitoli interrotti. Richiedi di nuovo la generazione.") }
+    if value == "Folder unavailable. Check the paths in Settings." || value == "Cartella non disponibile. Controlla i percorsi nelle impostazioni." { return ui(it,"Folder unavailable. Check the paths in Settings.","Cartella non disponibile. Controlla i percorsi nelle impostazioni.") }
+    if value == "Cookies file unavailable" || value == "File cookies.txt non disponibile" { return ui(it,"Cookies file unavailable","File cookies.txt non disponibile") }
+    if value == "No speech detected" || value == "Nessuna voce rilevata" { return ui(it,"No speech detected","Nessuna voce rilevata") }
+    if value == "The downloader did not return a valid file" || value == "Il downloader non ha restituito un file valido" { return ui(it,"The downloader did not return a valid file","Il downloader non ha restituito un file valido") }
+    if value == "Audio extraction failed" || value == "Estrazione audio non riuscita" { return ui(it,"Audio extraction failed","Estrazione audio non riuscita") }
+    if value == "Could not save subtitles next to the file" || value == "Impossibile salvare i sottotitoli nella cartella del file" { return ui(it,"Could not save subtitles next to the file","Impossibile salvare i sottotitoli nella cartella del file") }
+    if value == "Could not rename the video. The copy is still in the folder." || value == "Impossibile rinominare il video. La copia rimane nella cartella." { return ui(it,"Could not rename the video. The copy is still in the folder.","Impossibile rinominare il video. La copia rimane nella cartella.") }
+    if value == "Check the provider, model, video and SRT" || value == "Controlla servizio, modello, video e SRT" { return ui(it,"Check the provider, model, video and SRT","Controlla servizio, modello, video e SRT") }
+    if value == "Check the CLI, sign-in and model in WSL" || value == "Verifica CLI, login e modello in WSL" { return ui(it,"Check the CLI, sign-in and model in WSL","Verifica CLI, login e modello in WSL") }
+    if value == "Check the API key in Chapters" || value == "Verifica la chiave API in Capitoli" { return ui(it,"Check the API key in Chapters","Verifica la chiave API in Capitoli") }
+    if value == "API request failed. Check URL, model, key and curl." || value == "Richiesta API fallita. Verifica URL, modello, chiave e curl." { return ui(it,"API request failed. Check URL, model, key and curl.","Richiesta API fallita. Verifica URL, modello, chiave e curl.") }
+    if value == "A copy with chapters already exists" || value == "Esiste già una copia con i capitoli" { return ui(it,"A copy with chapters already exists","Esiste già una copia con i capitoli") }
+    if value == "FFprobe could not determine the duration" || value == "FFprobe non ha rilevato la durata" { return ui(it,"FFprobe could not determine the duration","FFprobe non ha rilevato la durata") }
+    if value == "Check the SRT format and UTF-8 encoding" || value == "Verifica il formato SRT e la codifica UTF-8" { return ui(it,"Check the SRT format and UTF-8 encoding","Verifica il formato SRT e la codifica UTF-8") }
+    if value == "Invalid chapters. Try a different model." || value == "Capitoli non validi. Prova un altro modello." { return ui(it,"Invalid chapters. Try a different model.","Capitoli non validi. Prova un altro modello.") }
+    if value == "FFmpeg could not create the copy" || value == "FFmpeg non ha potuto creare la copia" { return ui(it,"FFmpeg could not create the copy","FFmpeg non ha potuto creare la copia") }
+    let n = value.skip_bytes(0,std.text.is_ascii_digit)
+    if n > 0 {
+        let amount = value[0..n].clone()
+        let suffix = value[n..value.len()].clone()
+        if suffix == " VODs indexed" { return if it { "Registrati $amount VOD" } else if amount == "1" { "1 VOD indexed" } else { value.clone() } }
+        if suffix == " queued" || suffix == " aggiunti alla coda" {
+            return if it { if amount == "1" { "1 aggiunto alla coda" } else { "$amount aggiunti alla coda" } } else { "$amount queued" }
+        }
+    }
+    if value.starts_with("Registrati ") && value.ends_with(" VOD") && !it { return value.replace("Registrati ","").replace(" VOD"," VODs indexed") }
+    if it && value.starts_with("Missing ") { return value.replace("Missing ","Manca ") }
+    if it && value.starts_with("Could not start ") { return value.replace("Could not start ","Avvio non riuscito per ") }
+    if it && value.contains(" • code ") {
+        return value.replace(" • code "," • codice ").replace("Check GPU drivers and memory.","Verifica driver e memoria GPU.").replace("Chapter generation failed","Creazione capitoli fallita").replace("Extracting audio","Estrazione audio").replace("Embedding subtitles","Sottotitoli nel video")
+    }
+    value.clone()
+}

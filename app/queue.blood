@@ -1,14 +1,14 @@
 namespace app
 
-priv fn phase_text(j: Task) -> str {
-    if j.chapters && j.phase < COMPLETE { return "Capitoli • ${j.provider}" }
+priv fn phase_text(j: Task, it: bool) -> str {
+    if j.chapters && j.phase < COMPLETE { return ui(it,"Chapters","Capitoli") }
     if j.phase == DOWNLOAD { return "Download" }
-    if j.phase == EXTRACT { return "Estrazione audio" }
+    if j.phase == EXTRACT { return ui(it,"Extracting audio","Estrazione audio") }
     if j.phase == SPEECH { return if j.cohere { "Cohere 2B" } else { "Whisper" } }
-    if j.phase == EMBED { return "Sottotitoli nel video" }
-    if j.phase == FAILED { return "Errore" }
-    if j.phase == CANCELED { return "Annullato" }
-    "Completato"
+    if j.phase == EMBED { return ui(it,"Embedding subtitles","Sottotitoli nel video") }
+    if j.phase == FAILED { return ui(it,"Failed","Errore") }
+    if j.phase == CANCELED { return ui(it,"Canceled","Annullato") }
+    ui(it,"Completed","Completato")
 }
 priv fn log_path(j: Task) -> str { "${j.dir}\\stage-${if j.phase >= COMPLETE { j.retry } else { j.phase }}.log" }
 priv fn temp_audio(j: Task) -> str { if j.cohere { "${j.dir}\\audio.pcm" } else { "${j.dir}\\audio.wav" } }
@@ -59,7 +59,7 @@ priv fn launch_task(mut j: Task, tools: str, exe: str, root: str, prefs: Setting
     j.detail = ""
     j.pct = 0
     if !mkdir(j.dir) || (!j.local && !mkdir(j.target)) {
-        fail_task(mut j,"Cartella non disponibile. Controlla i percorsi nelle impostazioni.")
+        fail_task(mut j,"Folder unavailable. Check the paths in Settings.")
         return Child {}
     }
     if j.chapters {
@@ -72,7 +72,7 @@ priv fn launch_task(mut j: Task, tools: str, exe: str, root: str, prefs: Setting
             // yt-dlp writes its jar on close. Only give it a disposable copy.
             let _ = Sys.rm(wide(cookies).view_of())
             if Sys.copy_file(wide(prefs.cookies_file).view_of(),wide(cookies).view_of(),1) == 0 {
-                fail_task(mut j,"File cookies.txt non disponibile")
+                fail_task(mut j,"Cookies file unavailable")
                 return Child {}
             }
         }
@@ -98,9 +98,9 @@ priv fn launch_task(mut j: Task, tools: str, exe: str, root: str, prefs: Setting
         args = ["-nostdin","-n","-loglevel","error","-i",file.clone(),"-i",j.srt.clone(),"-map","0","-map","1:0","-c","copy","-c:s",codec,
             "-metadata:s:s:0","language=${iso(j.lang)}",j.media.clone()]
     } else { return Child {} }
-    if !exists(exe_path) { fail_task(mut j,"Manca ${base_name(exe_path)}"); return Child {} }
+    if !exists(exe_path) { fail_task(mut j,"Missing ${base_name(exe_path)}"); return Child {} }
     let child = start(exe_path,args,log_path(j),j.dir)
-    if child.handle == 0 { fail_task(mut j,"Avvio di ${base_name(exe_path)} non riuscito") }
+    if child.handle == 0 { fail_task(mut j,"Could not start ${base_name(exe_path)}") }
     child
 }
 priv fn parse_output(mut j: Task, log: str) -> str {
@@ -142,19 +142,19 @@ priv fn finish_stage(mut j: Task, code: u32, msg: str) needs { Sys } {
     if code != 0 {
         if j.phase == EMBED && j.media != "" { let _ = Sys.rm(wide(j.media).view_of()) }
         if j.phase == SPEECH && j.cohere {
-            fail_task(mut j,if code == 14 { "Nessuna voce rilevata" } else { "Cohere CUDA • codice $code. Verifica driver e memoria GPU." })
-        } else { fail_task(mut j,if msg != "" { msg.clone() } else { "${phase_text(j)} • codice $code" }) }
+            fail_task(mut j,if code == 14 { "No speech detected" } else { "Cohere CUDA • code $code. Check GPU drivers and memory." })
+        } else { fail_task(mut j,if msg != "" { msg.clone() } else { "${phase_text(j,false)} • code $code" }) }
         return
     }
     if j.phase == DOWNLOAD {
-        if !exists(j.file) { fail_task(mut j,"Il downloader non ha restituito un file valido"); return }
+        if !exists(j.file) { fail_task(mut j,"The downloader did not return a valid file"); return }
         if !j.local && final_path(j) != j.file && exists(final_path(j)) {
             j.publish_name = j.file.replace(".md-${j.id}.",".blood-${j.id}.")
         }
         j.title = base_name(final_path(j))
         j.phase = if j.subtitles { EXTRACT } else { COMPLETE }
     } else if j.phase == EXTRACT {
-        if !exists(temp_audio(j)) { fail_task(mut j,"Estrazione audio non riuscita"); return }
+        if !exists(temp_audio(j)) { fail_task(mut j,"Audio extraction failed"); return }
         j.phase = SPEECH
     } else if j.phase == SPEECH {
         let suffix = if j.lang == "auto" { "" } else { ".${j.lang}" }
@@ -162,7 +162,7 @@ priv fn finish_stage(mut j: Task, code: u32, msg: str) needs { Sys } {
         let srt = "$base$suffix.srt"
         if exists(srt) { srt = "$base.blood-${j.id}$suffix.srt" }
         if Sys.mv(wide("${j.dir}\\audio.srt").view_of(),wide(srt).view_of(),10) == 0 {
-            fail_task(mut j,"Impossibile salvare i sottotitoli nella cartella del file")
+            fail_task(mut j,"Could not save subtitles next to the file")
             return
         }
         j.srt = move srt
@@ -174,7 +174,7 @@ priv fn finish_stage(mut j: Task, code: u32, msg: str) needs { Sys } {
         if !j.local && final_path(j) != j.file {
             let dest = final_path(j)
             if Sys.mv(wide(j.media).view_of(),wide(dest).view_of(),8) == 0 {
-                fail_task(mut j,"Impossibile rinominare il video. La copia rimane nella cartella.")
+                fail_task(mut j,"Could not rename the video. The copy is still in the folder.")
                 return
             }
             let _ = Sys.rm(wide(j.file).view_of())
@@ -245,8 +245,9 @@ priv fn pump(mut s: Screen, hwnd: u64) -> bool needs { Sys, Win, std.sys.Fs } {
         changed = true
         if s.tasks[n].phase == FAILED { keep_download(mut s.tasks[n]) }
         let p = s.tasks[n].phase
+        if p == COMPLETE { s.tasks[n].finished_at = now() }
         if p >= COMPLETE && s.tray && (p == FAILED || s.prefs.notify_success) {
-            let _ = tray(hwnd,1,"${phase_text(s.tasks[n])} • ${s.tasks[n].title}")
+            let _ = tray(hwnd,1,"${phase_text(s.tasks[n],s.it)} • ${s.tasks[n].title}")
         }
     }
     if !s.prefs.paused && !s.save_error {

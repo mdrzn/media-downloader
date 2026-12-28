@@ -18,7 +18,7 @@ priv fn catalog_click(mut s: Screen, hwnd: u64) needs { Sys, Ui, Win } {
     if s.catalog.is_empty() {
         let args: Vec<str> = ["--disable","--silent","--fail","--proto","=https","--max-time","18","--max-filesize","8388608","https://openrouter.ai/api/v1/models"]
         s.catalog_job = start_io(s.curl,args,"${s.root}\\models.json",s.root,"NUL",true)
-        if s.catalog_job.handle == 0 { notice(mut s,"Avvio di curl non riuscito. Inserisci l’ID del modello.") }
+        if s.catalog_job.handle == 0 { notice(mut s,ui(s.it,"Could not start curl. Enter the model ID manually.","Avvio di curl non riuscito. Inserisci l’ID del modello.")) }
         return
     }
     let current = read_input(s.model_edit).trim().clone()
@@ -28,14 +28,14 @@ priv fn catalog_click(mut s: Screen, hwnd: u64) needs { Sys, Ui, Win } {
     for name in s.catalog {
         if search == "" || std.text.ascii_lower_str(name).contains(search) { found.push(name.clone()) }
     }
-    if found.is_empty() { notice(mut s,"Nessun modello corrispondente. Cambia il filtro o inserisci l’ID."); return }
+    if found.is_empty() { notice(mut s,ui(s.it,"No matches. Change the filter or enter a model ID.","Nessun modello corrispondente. Cambia il filtro o inserisci l’ID.")); return }
     let offset = 0u64
     while offset < found.len() {
         let last = std.num.min(offset+16,found.len())
         let labels: Vec<str> = []
         for i in offset..last { labels.push(found[i].clone()) }
-        if offset != 0 { labels.push("← Precedenti") }
-        if last < found.len() { labels.push("Successivi →") }
+        if offset != 0 { labels.push(ui(s.it,"← Previous","← Precedenti")) }
+        if last < found.len() { labels.push(ui(s.it,"Next →","Successivi →")) }
         let choice = select_menu(hwnd,labels,current)
         if choice == 0 { return }
         if choice <= last-offset {
@@ -54,8 +54,8 @@ priv fn catalog_step(mut s: Screen) -> bool needs { Sys, Win, std.sys.Fs } {
     if code == 0 { s.catalog = catalog_models(load(file)) }
     let _ = Sys.rm(wide(file).view_of())
     if s.page == 4 && s.service == "OpenRouter" {
-        notice(mut s,if s.catalog.is_empty() { "Catalogo non disponibile. Inserisci l’ID del modello." }
-            else { "${s.catalog.len()} modelli. Digita un filtro o apri l’elenco." })
+        notice(mut s,if s.catalog.is_empty() { ui(s.it,"Catalog unavailable. Enter the model ID manually.","Catalogo non disponibile. Inserisci l’ID del modello.") }
+            else if !s.it { "${s.catalog.len()} models. Type a filter or open the list." } else { "${s.catalog.len()} modelli. Digita un filtro o apri l’elenco." })
     }
     true
 }

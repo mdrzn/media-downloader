@@ -103,21 +103,14 @@ priv fn handle_input(mut s: Screen, hwnd: u64, m: Msg, hits: Vec<Hit>, dpi: i32)
                 change_page(mut s,hwnd,0)
                 let _ = Ui.set_text(s.edit,wide(s.copied).view_of())
             }
-            if m.lp == 0x205 {
-                let item = select_menu(hwnd,["Apri Media Downloader","Trascrivi file…",if s.prefs.paused { "Riprendi la coda" } else { "Sospendi la coda" },"Impostazioni","-","Esci"],"")
-                if item == 1 || item == 2 || item == 4 { reveal(hwnd) }
-                if item == 2 { click(mut s,hwnd,32) }
-                if item == 3 { click(mut s,hwnd,39) }
-                if item == 4 { change_page(mut s,hwnd,3) }
-                if item == 6 { s.quit = true }
-            }
+            if m.lp == 0x205 || m.lp == 0x7b { quick_open(mut s,hwnd) }
             return true
         }
         if kind == 0x131d && s.prefs.clipboard {
             let value = paste_query(hwnd)
             if value != s.copied && valid_url(value) {
                 s.copied = move value
-                if s.tray { let _ = tray(hwnd,1,"Link copiato. Apri per scegliere il formato.") }
+                if s.tray { let _ = tray(hwnd,1,ui(s.it,"Link copied. Open to choose a format.","Link copiato. Apri per scegliere il formato.")) }
             }
             return false
         }
@@ -206,6 +199,13 @@ priv fn gui(mut s: Screen, args: Vec<str>) -> u8 needs { Win, FrameApi, Ui, Sys,
     let _ = Ui.send(s.key_edit,0xc5,1280,0)
     if s.edit == 0 || s.channel_edit == 0 || s.model_edit == 0 || s.url_edit == 0 || s.key_edit == 0 { return 3 }
     Ui.accept(hwnd,1)
+    s.quick.hwnd = quick_window()
+    let menu = s.quick.hwnd
+    let popup = Surface {}
+    defer {
+        if menu != 0 { let _ = Win.set_buffer(menu,-21,0); let _ = Win.close(menu) }
+        dispose_surface(mut popup)
+    }
     s.tray = tray(hwnd,0,"")
     if s.prefs.clipboard { s.prefs.clipboard = Ui.listen(hwnd) != 0 }
     if s.prefs.hotkey_on { s.prefs.hotkey_on = Ui.hotkey(hwnd,1,0x4003,68) != 0 }
@@ -216,7 +216,7 @@ priv fn gui(mut s: Screen, args: Vec<str>) -> u8 needs { Win, FrameApi, Ui, Sys,
         if j.chapters && j.phase < COMPLETE {
             clear_chapter_files(chapter_dir(s.root,j.id))
             let _ = Sys.rm(wide(chapter_temp(j)).view_of())
-            fail_task(mut s.tasks[i],"Capitoli interrotti. Richiedi di nuovo la generazione.")
+            fail_task(mut s.tasks[i],"Chapter generation was interrupted. Request it again to continue.")
         }
     }
     persist(mut s)
@@ -230,11 +230,18 @@ priv fn gui(mut s: Screen, args: Vec<str>) -> u8 needs { Win, FrameApi, Ui, Sys,
     let m = Msg {}
     while !s.quit && Win.get(mut m,0,0,0) > 0 {
         let dirty = false
-        if m.kind == 15 && m.hwnd == hwnd {
+        let draw_quick = false
+        if menu != 0 && m.hwnd == menu {
+            let old = s.quick.hover
+            quick_input(mut s,hwnd,m)
+            draw_quick = m.kind != 0x200 || s.quick.hover != old
+            dirty = m.kind == 0x202 || m.kind == 0x100
+        } else if m.kind == 15 && m.hwnd == hwnd {
             let _ = Win.validate(hwnd,0)
             dirty = true
         } else if m.kind == 275 && m.hwnd == hwnd {
             s.tick = Win.clock()
+            refresh_tip(mut s,hwnd)
             if s.notice != "" && s.tick >= s.expires { s.notice = ""; dirty = true }
             if catalog_step(mut s) { dirty = true }
             if watcher_step(mut s) { dirty = true }
@@ -243,11 +250,18 @@ priv fn gui(mut s: Screen, args: Vec<str>) -> u8 needs { Win, FrameApi, Ui, Sys,
                 dirty = true
                 if n != 0 && s.running.is_empty() && s.page == 0 && !s.tasks.is_empty() {
                     let k = s.tasks.len()-1
-                    if s.tasks[k].phase == FAILED { notice(mut s,"Errore • ${s.tasks[k].detail}") }
-                    else if s.tasks[k].phase == COMPLETE { notice(mut s,"Completato • ${s.tasks[k].title}") }
+                    if s.tasks[k].phase == FAILED { notice(mut s,"${phase_text(s.tasks[k],s.it)} • ${status_text(s.it,s.tasks[k].detail)}") }
+                    else if s.tasks[k].phase == COMPLETE { notice(mut s,"${phase_text(s.tasks[k],s.it)} • ${s.tasks[k].title}") }
                 }
             }
         } else { dirty = handle_input(mut s,hwnd,m,hits,std.num.max(1i32,frame.dpi)) }
+        if menu != 0 && Win.visible(menu) != 0 {
+            if s.quick.next_paint <= Win.clock() && s.quick.pressed == 0 {
+                quick_layout(mut s)
+                draw_quick = true
+            }
+            if draw_quick || (m.kind == 0x9001 && m.hwnd == hwnd) { quick_paint(s,mut popup) }
+        }
         if dirty && Win.minimized(hwnd) == 0 && Win.visible(hwnd) != 0 { hits = paint(hwnd,mut s,mut frame) }
     }
     for i in 0..s.running.len() {

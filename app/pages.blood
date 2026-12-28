@@ -28,18 +28,18 @@ priv fn jobs_page(c: Canvas, mut s: Screen, mut hits: Vec<Hit>, x: i32, w: i32) 
     }
     let n = pending.len()
     if archive {
-        label(c,x,70,w-170,40,"Cronologia",3,PAPER,0)
-        if !finished.is_empty() { action(c,s,mut hits,40,x+w-151,72,151,36,"Pulisci elenco",0xe74d,false) }
+        label(c,x,70,w-170,40,ui(s.it,"History","Cronologia"),3,PAPER,0)
+        if !finished.is_empty() { action(c,s,mut hits,40,x+w-151,72,151,36,ui(s.it,"Clear history","Pulisci elenco"),0xe74d,false) }
         hairline(c,x,133,w,EDGE)
     } else {
         composer(c,s,mut hits,x,w)
-        label(c,x,317,61,36,"Coda",4,PAPER,0)
-        label(c,x+59,318,w-220,36,if n > 0 { "$n in elenco" } else { "" },6,MUTED,0)
+        label(c,x,317,61,36,ui(s.it,"Queue","Coda"),4,PAPER,0)
+        label(c,x+59,318,w-220,36,if n > 0 { if s.it { "$n in elenco" } else { "$n queued" } } else { "" },6,MUTED,0)
         let paused = s.prefs.paused
         if paused || n > 0 {
             let col = if s.hover == 39 { MINT } else if paused { AMBER } else { SOFT }
             symbol(c,14,x+w-143,319,19,34,if paused { 0xe768u16 } else { 0xe769u16 },col)
-            label(c,x+w-122,319,121,34,if paused { "Riprendi la coda" } else { "Sospendi la coda" },8,col,2)
+            label(c,x+w-122,319,121,34,if paused { ui(s.it,"Resume queue","Riprendi la coda") } else { ui(s.it,"Pause queue","Sospendi la coda") },8,col,2)
             target(mut hits,39,x+w-152,317,152,36)
         }
         hairline(c,x,362,w,EDGE)
@@ -47,8 +47,8 @@ priv fn jobs_page(c: Canvas, mut s: Screen, mut hits: Vec<Hit>, x: i32, w: i32) 
     if !archive && !finished.is_empty() && n == 0 && !s.prefs.paused {
         let last = s.tasks[finished[0]]
         let col = if last.phase == FAILED { RED } else if last.phase == CANCELED { MUTED } else { MINT }
-        label(c,x+66,318,w-235,36,"${phase_text(last)}  ·  ${last.title}",6,col,0)
-        label(c,x+w-151,318,129,36,"Cronologia",8,if s.hover == 11 { MINT } else { SOFT },2)
+        label(c,x+66,318,w-235,36,"${phase_text(last,s.it)}  ·  ${last.title}",6,col,0)
+        label(c,x+w-151,318,129,36,ui(s.it,"History","Cronologia"),8,if s.hover == 11 { MINT } else { SOFT },2)
         symbol(c,14,x+w-16,318,16,36,0xe76c,MUTED)
         target(mut hits,11,x+w-154,318,154,36)
     }
@@ -57,9 +57,9 @@ priv fn jobs_page(c: Canvas, mut s: Screen, mut hits: Vec<Hit>, x: i32, w: i32) 
         s.max_offset = 0
         let center = y+(c.h-y)/2-36
         empty_art(c,x,center,w)
-        let title = if archive { "Cronologia vuota" } else if s.prefs.paused { "Coda sospesa" } else { "Nessun download in coda" }
+        let title = if archive { ui(s.it,"No history yet","Cronologia vuota") } else if s.prefs.paused { ui(s.it,"Queue paused","Coda sospesa") } else { ui(s.it,"Your queue is empty","Nessun download in coda") }
         label(c,x,center+46,w,29,title,4,PAPER,1)
-        let hint = if archive { "I lavori conclusi e gli eventuali errori appariranno qui." } else { "Incolla un link con Ctrl + V o trascina qui un file da trascrivere." }
+        let hint = if archive { ui(s.it,"Finished jobs and errors will appear here.","I lavori conclusi e gli eventuali errori appariranno qui.") } else { ui(s.it,"Paste a link with Ctrl + V or drop a file here to transcribe it.","Incolla un link con Ctrl + V o trascina qui un file da trascrivere.") }
         label(c,x,center+79,w,21,hint,0,MUTED,1)
         return
     }
@@ -75,9 +75,9 @@ priv fn jobs_page(c: Canvas, mut s: Screen, mut hits: Vec<Hit>, x: i32, w: i32) 
         tile(c,x+10,pos+18,42,42,10,tint(BG,col,13))
         glyph(c,x+10,pos+18,42,42,if j.phase == FAILED { 0xe7bau16 } else if j.audio { 0xe8d6u16 } else if j.local { 0xe8a5u16 } else { 0xe714u16 },col)
         label(c,x+67,pos+10,w-192,27,j.title,1,PAPER,0)
-        let note = if j.detail != "" { j.detail.clone() } else if j.local && j.srt != "" { j.srt.clone() } else { j.target.clone() }
+        let note = if j.detail != "" { status_text(s.it,j.detail) } else if j.local && j.srt != "" { j.srt.clone() } else { j.target.clone() }
         label(c,x+67,pos+37,w-142,22,note,6,MUTED,0)
-        label(c,x+w-202,pos+10,147,27,if !archive && !running { "In attesa" } else { phase_text(j) },2,col,2)
+        label(c,x+w-202,pos+10,147,27,if !archive && !running { ui(s.it,"Waiting","In attesa") } else { phase_text(j,s.it) },2,col,2)
         if running {
             tile(c,x+67,pos+66,w-124,3,1,EDGE)
             if j.pct > 0 { tile(c,x+67,pos+66,(w-124)*j.pct.to_i32()/100,3,1,col) }
@@ -98,17 +98,17 @@ priv fn channel_url(ch: Channel) -> str {
     if ch.platform == "kick" { "https://kick.com/${ch.name}" } else { "https://www.twitch.tv/${ch.name}" }
 }
 priv fn channels_page(c: Canvas, mut s: Screen, mut hits: Vec<Hit>, x: i32, w: i32) needs { Win, Ui } {
-    label(c,x,70,w-185,40,"Canali",3,PAPER,0)
-    action(c,s,mut hits,60,x+w-162,72,162,36,if s.watcher.child.handle == 0 { "Controlla ora" } else { "Controllo…" },0xe72c,false)
+    label(c,x,70,w-185,40,ui(s.it,"Channels","Canali"),3,PAPER,0)
+    action(c,s,mut hits,60,x+w-162,72,162,36,if s.watcher.child.handle == 0 { ui(s.it,"Check now","Controlla ora") } else { ui(s.it,"Checking…","Controllo…") },0xe72c,false)
     input_field(c,s,mut hits,x,137,w-150,true)
-    action(c,s,mut hits,61,x+w-138,137,138,46,"Aggiungi",0xe710,true)
-    label(c,x,201,w,22,"Il primo controllo registra i VOD esistenti. I controlli successivi scaricano solo quelli nuovi.",6,MUTED,0)
-    label(c,x,240,w-200,36,"Canali seguiti",4,PAPER,0)
-    dropdown(c,s,mut hits,62,x+w-151,241,151,"Ogni ${s.prefs.check_minutes} min")
+    action(c,s,mut hits,61,x+w-138,137,138,46,ui(s.it,"Add channel","Aggiungi"),0xe710,true)
+    label(c,x,201,w,22,ui(s.it,"The first check records existing VODs. Later checks download new ones.","Il primo controllo registra i VOD esistenti. I controlli successivi scaricano solo quelli nuovi."),6,MUTED,0)
+    label(c,x,240,w-200,36,ui(s.it,"Followed channels","Canali seguiti"),4,PAPER,0)
+    dropdown(c,s,mut hits,62,x+w-151,241,151,if s.it { "Ogni ${s.prefs.check_minutes} min" } else { "Every ${s.prefs.check_minutes} min" })
     hairline(c,x,289,w,EDGE)
     let n = s.prefs.channels.len()
     let count = scroll_count(mut s,n,c.h-306,79)
-    if n == 0 { label(c,x,342,w,32,"Aggiungi un canale Twitch o Kick per iniziare.",0,MUTED,1) }
+    if n == 0 { label(c,x,342,w,32,ui(s.it,"Add a Twitch or Kick channel to get started.","Aggiungi un canale Twitch o Kick per iniziare."),0,MUTED,1) }
     for k in 0..count {
         let i = k+s.offset
         let item = s.prefs.channels[i]
@@ -120,7 +120,7 @@ priv fn channels_page(c: Canvas, mut s: Screen, mut hits: Vec<Hit>, x: i32, w: i
         label(c,x+58,y+10,w-189,25,item.name,1,PAPER,0)
         let mode = if item.audio { "Audio" } else { "Video" }
         let srt = if item.transcribe { " + SRT" } else { "" }
-        let detail = if !item.enabled { "Monitoraggio disattivato" } else if item.result == "" { "In attesa del controllo" } else { item.result.clone() }
+        let detail = if !item.enabled { ui(s.it,"Monitoring off","Monitoraggio disattivato") } else if item.result == "" { ui(s.it,"Waiting for a check","In attesa del controllo") } else { status_text(s.it,item.result) }
         label(c,x+58,y+35,w-189,25,"${item.platform}   /   $mode$srt   /   $detail",6,MUTED,0)
         toggle(c,s,mut hits,id,x+w-101,y+26,item.enabled)
         if s.hover == id+1 { tile(c,x+w-38,y+19,34,34,7,HOVER) }
@@ -131,21 +131,35 @@ priv fn channels_page(c: Canvas, mut s: Screen, mut hits: Vec<Hit>, x: i32, w: i
     list_scroll(c,mut s,295,c.h-306,count)
 }
 priv fn preferences_page(c: Canvas, mut s: Screen, mut hits: Vec<Hit>, x: i32, w: i32) needs { Win } {
-    label(c,x,70,w-160,40,"Impostazioni",3,PAPER,0)
-    action(c,s,mut hits,14,x+w-305,73,132,36,"Capitoli",0xe8fd,false)
-    action(c,s,mut hits,96,x+w-159,73,159,36,"Dati dell’app",0xe8b7,false)
+    label(c,x,70,w-310,40,ui(s.it,"Settings","Impostazioni"),3,PAPER,0)
+    action(c,s,mut hits,14,x+w-305,73,132,36,ui(s.it,"Chapters","Capitoli"),0xe8fd,false)
+    action(c,s,mut hits,96,x+w-159,73,159,36,ui(s.it,"App data","Dati dell’app"),0xe8b7,false)
     let p = s.prefs
-    let labels = ["Download","Streaming","Cartella di lavoro","Motore di trascrizione","Lingua di Cohere","Lingua di Whisper",
-        "Incorpora sottotitoli (copia per i file locali)","Download simultanei","Avvisa quando copio un link","Scorciatoia globale   Ctrl + Alt + D","Notifica al termine","Chiudi nell’area di notifica","Strumenti locali","File cookies.txt","Usa cookie per i download"]
-    let vals = [p.other_folder.clone(),p.stream_folder.clone(),p.work_folder.clone(),engine(p),p.cohere_language.clone(),p.language.clone(),
-        "","${p.parallel_downloads}","","","","",s.tools.clone(),if p.cookies_file == "" { "Seleziona…" } else { base_name(p.cookies_file) },""]
+    let labels = ["Download","Streaming",ui(s.it,"Working folder","Cartella di lavoro"),ui(s.it,"Speech engine","Motore di trascrizione"),ui(s.it,"Cohere language","Lingua di Cohere"),ui(s.it,"Whisper language","Lingua di Whisper"),
+        ui(s.it,"Embed subtitles (copy local files)","Incorpora sottotitoli (copia per i file locali)"),ui(s.it,"Parallel downloads","Download simultanei"),ui(s.it,"Notify me when I copy a link","Avvisa quando copio un link"),ui(s.it,"Global shortcut   Ctrl + Alt + D","Scorciatoia globale   Ctrl + Alt + D"),ui(s.it,"Notify me when jobs finish","Notifica al termine"),ui(s.it,"Close to system tray","Chiudi nell’area di notifica"),ui(s.it,"Local tools","Strumenti locali"),ui(s.it,"Cookies file","File cookies.txt"),ui(s.it,"Use cookies for downloads","Usa cookie per i download")]
+    let vals = [p.other_folder.clone(),p.stream_folder.clone(),p.work_folder.clone(),engine(p,s.it),p.cohere_language.clone(),p.language.clone(),
+        "","${p.parallel_downloads}","","","","",s.tools.clone(),if p.cookies_file == "" { ui(s.it,"Choose…","Seleziona…") } else { base_name(p.cookies_file) },""]
     let states = [p.embed_subtitles,p.notify_success,p.clipboard,p.hotkey_on,p.notify_success,p.minimize_to_tray,false,false,p.use_cookies]
-    let count = scroll_count(mut s,labels.len(),c.h-157,52)
+    let count = scroll_count(mut s,labels.len()+1,c.h-157,52)
     let h = count.to_i32()*52+6
     card(c,x,132,w,h,12,PANEL,EDGE)
     for k in 0..count {
-        let i = k+s.offset
         let y = 135+k.to_i32()*52
+        if k+s.offset == 0 {
+            label(c,x+19,y,w-346,52,ui(s.it,"App language","Lingua dell’app"),0,PAPER,0)
+            let choices = [ui(s.it,"System","Windows"),"English","Italiano"]
+            let values = ["auto","en","it"]
+            tile(c,x+w-313,y+8,294,36,9,INPUT)
+            for slot in 0u64..3 {
+                let left = x+w-310+slot.to_i32()*96
+                let selected = p.ui_language == values[slot]
+                if selected || s.hover == 85+slot { tile(c,left,y+11,96,30,7,if selected { 0x21403cu32 } else { HOVER }) }
+                label(c,left,y+11,96,30,choices[slot],8,if selected { MINT } else { SOFT },1)
+                target(mut hits,85+slot,left,y+8,96,36)
+            }
+            continue
+        }
+        let i = k+s.offset-1
         let id = 70+i
         if k != 0 { hairline(c,x+17,y,w-34,EDGE) }
         let folder = i < 3 || i == 12 || i == 13
@@ -161,7 +175,7 @@ priv fn preferences_page(c: Canvas, mut s: Screen, mut hits: Vec<Hit>, x: i32, w
         } else { dropdown(c,s,mut hits,id,x+w-211,y+9,192,vals[i]) }
     }
     list_scroll(c,mut s,133,h,count)
-    if s.max_offset > 0 { label(c,x,c.h-30,w,20,"Scorri per altre opzioni",11,MUTED,2) }
+    if s.max_offset > 0 { label(c,x,c.h-30,w,20,ui(s.it,"Scroll for more settings","Scorri per altre opzioni"),11,MUTED,2) }
 }
 priv fn paint(hwnd: u64, mut s: Screen, mut frame: Surface) -> Vec<Hit> needs { Win, Ui, FrameApi } {
     let b = Box {}
@@ -196,7 +210,7 @@ priv fn paint(hwnd: u64, mut s: Screen, mut frame: Surface) -> Vec<Hit> needs { 
     if s.page == 3 { preferences_page(c,mut s,mut hits,LEFT,w) }
     if s.max_offset > 0 { target(mut hits,97,c.w-21,s.scroll_top,21,s.scroll_end-s.scroll_top) }
     if s.notice != "" || s.save_error {
-        let message = if s.save_error { "Salvataggio non riuscito. Controlla la cartella dei dati." } else { s.notice.clone() }
+        let message = if s.save_error { ui(s.it,"Could not save. Check the app data folder.","Salvataggio non riuscito. Controlla la cartella dei dati.") } else { s.notice.clone() }
         let len = std.num.min(measure(c,message,8)+44,w)
         let px = LEFT+(w-len)/2
         card(c,px,c.h-62,len,42,10,0x2a3641,0x415767)

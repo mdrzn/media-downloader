@@ -1,7 +1,10 @@
 [CmdletBinding()]
-param([string] $Blood = 'blood.exe', [switch] $Test)
+param([string] $Blood = 'blood.exe', [switch] $Test, [string] $OutputDirectory)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+if (!$OutputDirectory) { $OutputDirectory = $root }
+$OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
+[IO.Directory]::CreateDirectory($OutputDirectory) | Out-Null
 $compiler = (Get-Command $Blood -CommandType Application -ErrorAction Stop).Source
 $oldCpu = $env:BLOOD_CPU
 
@@ -22,7 +25,7 @@ try {
     }
     & $compiler build --release app.main -o MediaDownloaderBlood.exe
     if ($LASTEXITCODE -ne 0) { throw "Windows build failed" }
-    $target = Join-Path $root 'MediaDownloaderBlood.exe'
+    $target = Join-Path $OutputDirectory 'MediaDownloaderBlood.exe'
     Copy-Item -LiteralPath (Join-Path $stage 'MediaDownloaderBlood.exe') -Destination $target -Force
     Get-Item -LiteralPath $target | Select-Object Name, Length
 } finally {

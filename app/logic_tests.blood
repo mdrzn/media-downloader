@@ -102,3 +102,56 @@ test "WSL models stay separate from the shell script" {
     assert args[3].contains("\"$$1\"")
     assert wsl_chapter_args("Claude Code","")[3].contains("--tools \"\"")
 }
+
+test "automatic display language respects regional Italian and explicit choices" {
+    assert italian("auto",0x0410)
+    assert italian("auto",0x0810)
+    assert !italian("auto",0x0409)
+    assert !italian("auto",0x040c)
+    assert !italian("en",0x0410)
+    assert italian("it",0x0409)
+    let prefs = read_settings("{\"language\":\"it\",\"cohere_language\":\"en\",\"ui_language\":\"en\"}")
+    assert prefs.language == "it" && prefs.ui_language == "en"
+    assert read_settings("{}").ui_language == "auto"
+    assert engine(prefs,false) == "Cohere on Twitch"
+    assert engine(prefs,true) == "Cohere su Twitch"
+}
+test "statuses saved before the bilingual release are readable in English" {
+    assert status_text(false,"Nessun nuovo VOD") == "No new VODs"
+    assert status_text(true,"Check failed") == "Controllo fallito"
+    assert status_text(false,"Registrati 15 VOD") == "15 VODs indexed"
+    assert status_text(true,"1 queued") == "1 aggiunto alla coda"
+    assert status_text(false,"ERROR: 404") == "ERROR: 404"
+}
+test "tray times cross midnight and handle clock changes" {
+    assert next_clock(15000,LocalTime { hour: 23, minute: 59, second: 50 }) == "00:00"
+    assert next_clock(3600000,LocalTime { hour: 9,minute: 5 }) == "10:05"
+    assert recent_age(false,500,0) == "Now"
+    assert recent_age(true,0,864000000000) == "1 g"
+}
+test "tray position respects a secondary display on the left and a top taskbar" {
+    let area = Box { l: -1920,t: 52,r: 0,b: 1080 }
+    let a = quick_origin(area,FramePoint { x: -1915,y: 14 },600,900)
+    let b = quick_origin(area,FramePoint { x: -2,y: 1090 },600,900)
+    assert a.x >= area.l && a.y >= area.t
+    assert b.x+600 <= area.r && b.y+900 <= area.b
+}
+test "tray recent files follow completion order, exclude failures and select outputs" {
+    let j = Task { id: 1,dir: "tmp",target: "dst",title: "",source: "",file: "source.mp4",phase: COMPLETE }
+    let tasks: Vec<Task> = []
+    for i in 1u64..6 {
+        let item = j.clone()
+        item.id = i
+        if i == 1 { item.finished_at = 9 }
+        if i == 4 { item.finished_at = 8; item.phase = FAILED }
+        tasks.push(move item)
+    }
+    let recent = recent_jobs(tasks,3)
+    assert recent.len() == 3 && recent[0] == 0 && recent[1] == 4 && recent[2] == 2
+    assert recent_jobs(tasks,0).is_empty()
+    j.srt = "source.en.srt"
+    j.local = true
+    assert recent_path(j) == j.srt
+    j.media = "source.sub.mp4"
+    assert recent_path(j) == j.media
+}

@@ -207,16 +207,16 @@ priv fn chapter_worker(j: Task) -> u8 needs { Sys, std.sys.Env, std.sys.Fs, Clip
     0
 }
 priv fn chapter_error(code: u32) -> str {
-    if code == 60 { return "Controlla servizio, modello, video e SRT" }
-    if code == 62 { return "Verifica CLI, login e modello in WSL" }
-    if code == 63 { return "Verifica la chiave API in Capitoli" }
-    if code == 64 { return "Richiesta API fallita. Verifica URL, modello, chiave e curl." }
-    if code == 65 { return "Esiste già una copia con i capitoli" }
-    if code == 66 { return "FFprobe non ha rilevato la durata" }
-    if code == 67 { return "Verifica il formato SRT e la codifica UTF-8" }
-    if code == 68 { return "Capitoli non validi. Prova un altro modello." }
-    if code == 69 { return "FFmpeg non ha potuto creare la copia" }
-    "Creazione capitoli fallita • codice $code"
+    if code == 60 { return "Check the provider, model, video and SRT" }
+    if code == 62 { return "Check the CLI, sign-in and model in WSL" }
+    if code == 63 { return "Check the API key in Chapters" }
+    if code == 64 { return "API request failed. Check URL, model, key and curl." }
+    if code == 65 { return "A copy with chapters already exists" }
+    if code == 66 { return "FFprobe could not determine the duration" }
+    if code == 67 { return "Check the SRT format and UTF-8 encoding" }
+    if code == 68 { return "Invalid chapters. Try a different model." }
+    if code == 69 { return "FFmpeg could not create the copy" }
+    "Chapter generation failed • code $code"
 }
 
 priv fn chapter_dir(root: str, id: u64) -> str { "$root\\chapters\\md-$id" }

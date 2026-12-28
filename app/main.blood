@@ -15,7 +15,7 @@ pub fn main() -> u8 {
                 let s = restore(store_dir())
                 let api = symbols("${s.tools}\\cohere-0.6.0-cu12")
                 let out = Sys.std_handle(-11)
-                if out != 0 && out != std.u64.MAX && (try std.sys.Stdio.write_out("download=${s.available} whisper=${s.whisper_ok} cohere=${s.cohere_ok} api=${api.len()} channels=${s.prefs.channels.len()} settings=${engine(s.prefs)} exe=${s.exe}\n")) is .Err(_) { return 70 }
+                if out != 0 && out != std.u64.MAX && (try std.sys.Stdio.write_out("download=${s.available} whisper=${s.whisper_ok} cohere=${s.cohere_ok} api=${api.len()} channels=${s.prefs.channels.len()} settings=${engine(s.prefs,s.it)} exe=${s.exe}\n")) is .Err(_) { return 70 }
                 return if (!s.cohere_ok || api.len() == 16) && s.available { 0u8 } else { 1u8 }
             }
             if !valid_args(args) { return 64 }

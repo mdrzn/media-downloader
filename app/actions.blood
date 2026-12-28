@@ -34,30 +34,30 @@ priv fn request_file(mut s: Screen, hwnd: u64, file: str) needs { Win, Sys, Ui, 
 priv fn choose_quality(mut s: Screen, hwnd: u64) needs { Win, Ui } {
     if s.prefs.audio {
         let choices = ["mp3","m4a","opus","best"]
-        let index = select_menu(hwnd,["MP3","M4A","Opus","Originale"],format_name(s.prefs))
+        let index = select_menu(hwnd,["MP3","M4A","Opus",ui(s.it,"Original","Originale")],format_name(s.prefs,s.it))
         if index != 0 { s.prefs.audio_format = choices[index-1].clone() }
     } else {
         let choices = [0u64,2160,1440,1080,720,480]
-        let index = select_menu(hwnd,["Migliore","2160p","1440p","1080p","720p","480p"],format_name(s.prefs))
+        let index = select_menu(hwnd,[ui(s.it,"Best","Migliore"),"2160p","1440p","1080p","720p","480p"],format_name(s.prefs,s.it))
         if index != 0 { s.prefs.max_height = choices[index-1] }
     }
 }
 priv fn channel_action(mut s: Screen, hwnd: u64, id: u64) needs { Sys, Win, Ui } {
     if id == 60 {
-        if s.prefs.paused { notice(mut s,"Riprendi la coda prima di controllare i canali"); return }
+        if s.prefs.paused { notice(mut s,ui(s.it,"Resume the queue before checking channels","Riprendi la coda prima di controllare i canali")); return }
         schedule_channels(mut s)
-        if s.watcher.queue.is_empty() && s.watcher.child.handle == 0 { notice(mut s,"Attiva almeno un canale per controllarlo") }
+        if s.watcher.queue.is_empty() && s.watcher.child.handle == 0 { notice(mut s,ui(s.it,"Enable at least one channel first","Attiva almeno un canale per controllarlo")) }
     } else if id == 61 {
-        let .Some(ch) = new_channel(read_input(s.channel_edit)) else { notice(mut s,"Inserisci il link di un canale Twitch o Kick"); return }
+        let .Some(ch) = new_channel(read_input(s.channel_edit)) else { notice(mut s,ui(s.it,"Enter a Twitch or Kick channel link","Inserisci il link di un canale Twitch o Kick")); return }
         for item in s.prefs.channels {
-            if item.name == ch.name && item.platform == ch.platform { notice(mut s,"Questo canale è già in elenco"); return }
+            if item.name == ch.name && item.platform == ch.platform { notice(mut s,ui(s.it,"This channel is already on the list","Questo canale è già in elenco")); return }
         }
         if !s.whisper_ok && !s.cohere_ok { ch.transcribe = false }
         s.prefs.channels.push(move ch)
         s.offset = s.prefs.channels.len()-1
         let _ = Ui.set_text(s.channel_edit,wide("").view_of())
         let _ = Ui.focus(hwnd)
-        notice(mut s,"Canale aggiunto. Attivalo per iniziare i controlli.")
+        notice(mut s,ui(s.it,"Channel added. Turn it on to start checking for new VODs.","Canale aggiunto. Attivalo per iniziare i controlli."))
     } else if id == 62 {
         let mins = [15u64,30,60,120,240]
         let n = select_menu(hwnd,["15 min","30 min","60 min","120 min","240 min"],"${s.prefs.check_minutes} min")
@@ -70,12 +70,12 @@ priv fn channel_action(mut s: Screen, hwnd: u64, id: u64) needs { Sys, Win, Ui }
             if s.prefs.channels[i].enabled { s.watcher.queue.push(i) }
         } else {
             let item = s.prefs.channels[i]
-            let n = select_menu(hwnd,["Scarica l’ultimo VOD concluso",if item.audio { "Passa a video" } else { "Solo audio" },
-                if item.transcribe { "Disattiva sottotitoli" } else { "Attiva sottotitoli" },"-","Rimuovi canale"],"")
+            let n = select_menu(hwnd,[ui(s.it,"Download latest finished VOD","Scarica l’ultimo VOD concluso"),if item.audio { ui(s.it,"Switch to video","Passa a video") } else { ui(s.it,"Audio only","Solo audio") },
+                if item.transcribe { ui(s.it,"Disable subtitles","Disattiva sottotitoli") } else { ui(s.it,"Enable subtitles","Attiva sottotitoli") },"-",ui(s.it,"Remove channel","Rimuovi canale")],"")
             if n == 2 { s.prefs.channels[i].audio = !s.prefs.channels[i].audio }
             if n == 3 { s.prefs.channels[i].transcribe = !s.prefs.channels[i].transcribe }
             if n == 1 || n == 5 {
-                if s.watcher.child.handle != 0 || !s.watcher.queue.is_empty() { notice(mut s,"Attendi la fine del controllo"); return }
+                if s.watcher.child.handle != 0 || !s.watcher.queue.is_empty() { notice(mut s,ui(s.it,"Wait for the current check to finish","Attendi la fine del controllo")); return }
                 if n == 5 { if (try s.prefs.channels.remove(i)) is .Err(_) { return } } else { start_scan(mut s,i,true,false) }
             }
         }
@@ -83,13 +83,13 @@ priv fn channel_action(mut s: Screen, hwnd: u64, id: u64) needs { Sys, Win, Ui }
 }
 priv fn settings_action(mut s: Screen, hwnd: u64, id: u64) needs { Sys, Win, Ui, ClipboardApi } {
     if id <= 72 {
-        let folder = choose_folder(hwnd)
+        let folder = choose_folder(hwnd,s.it)
         if folder == "" { return }
         if id == 70 { s.prefs.other_folder = move folder }
         else if id == 71 { s.prefs.stream_folder = move folder }
         else { s.prefs.work_folder = move folder }
     } else if id == 73 {
-        let n = select_menu(hwnd,["Cohere 2B","Cohere su Twitch","Whisper"],engine(s.prefs))
+        let n = select_menu(hwnd,["Cohere 2B",ui(s.it,"Cohere on Twitch","Cohere su Twitch"),"Whisper"],engine(s.prefs,s.it))
         if n != 0 { s.prefs.transcription_engine = ["cohere","cohere_twitch","whisper"][n-1].clone() }
     } else if id == 74 {
         s.prefs.cohere_language = pick(hwnd,["en","it","es","fr","de","pt","nl","pl","el","ja","ko","zh","ar","vi"],s.prefs.cohere_language)
@@ -106,19 +106,25 @@ priv fn settings_action(mut s: Screen, hwnd: u64, id: u64) needs { Sys, Win, Ui,
         if s.prefs.hotkey_on { let _ = Ui.unkey(hwnd,1); s.prefs.hotkey_on = false }
         else {
             s.prefs.hotkey_on = Ui.hotkey(hwnd,1,0x4003,68) != 0
-            if !s.prefs.hotkey_on { notice(mut s,"Ctrl + Alt + D è già in uso da un’altra app") }
+            if !s.prefs.hotkey_on { notice(mut s,ui(s.it,"Another app is using Ctrl + Alt + D","Ctrl + Alt + D è già in uso da un’altra app")) }
         }
     } else if id == 80 { s.prefs.notify_success = !s.prefs.notify_success }
     else if id == 81 { s.prefs.minimize_to_tray = !s.prefs.minimize_to_tray }
     else if id == 82 { open_dir(hwnd,s.tools) }
     else if id == 83 {
-        let path = choose_file(hwnd,"Seleziona un file cookies.txt in formato Netscape")
+        let path = choose_file(hwnd,ui(s.it,"Choose a Netscape cookies.txt file","Seleziona un file cookies.txt in formato Netscape"))
         if path != "" { s.prefs.cookies_file = move path; s.prefs.use_cookies = true }
     }
     else if id == 84 {
         if s.prefs.use_cookies { s.prefs.use_cookies = false }
         else if exists(s.prefs.cookies_file) { s.prefs.use_cookies = true }
-        else { notice(mut s,"Seleziona prima un file cookies.txt") }
+        else { notice(mut s,ui(s.it,"Choose a cookies.txt file first","Seleziona prima un file cookies.txt")) }
+    }
+    else if id >= 85 && id <= 87 {
+        s.prefs.ui_language = ["auto","en","it"][id-85].clone()
+        s.it = italian(s.prefs.ui_language,Sys.user_language())
+        s.quick.next_tip = 0
+        s.notice = ""
     }
     else if id == 96 { open_dir(hwnd,s.root) }
 }
@@ -127,14 +133,14 @@ priv fn job_action(mut s: Screen, hwnd: u64, id: u64) needs { Sys, Win, Ui, std.
     if i >= s.tasks.len() { return }
     let p = s.tasks[i].phase
     if p < COMPLETE {
-        if (id-1000)%3 == 1 { cancel(mut s,i); notice(mut s,"Lavoro annullato") }
+        if (id-1000)%3 == 1 { cancel(mut s,i); notice(mut s,ui(s.it,"Job canceled","Lavoro annullato")) }
         else { open_dir(hwnd,s.tasks[i].dir) }
         return
     }
     let n = if (id-1000)%3 == 0 && p == COMPLETE { 1u64 } else {
         let ready = p == COMPLETE && !s.tasks[i].chapters && supports_embed(s.tasks[i].file)
-        select_menu(hwnd,["Apri cartella",if s.tasks[i].chapters { "Configura capitoli" } else if p == COMPLETE { "Ripeti lavoro" } else { "Riprova" },
-            "Apri cartella dei log",if ready { "Genera capitoli…" } else { "-" },"Rimuovi dall’elenco"],"")
+        select_menu(hwnd,[ui(s.it,"Open folder","Apri cartella"),if s.tasks[i].chapters { ui(s.it,"Chapter settings","Configura capitoli") } else if p == COMPLETE { ui(s.it,"Run again","Ripeti lavoro") } else { ui(s.it,"Retry","Riprova") },
+            ui(s.it,"Open log folder","Apri cartella dei log"),if ready { ui(s.it,"Generate chapters…","Genera capitoli…") } else { "-" },ui(s.it,"Remove from list","Rimuovi dall’elenco")],"")
     }
     if n == 1 {
         let folder = if s.tasks[i].file != "" { parent(s.tasks[i].file) } else { s.tasks[i].target.clone() }
@@ -174,7 +180,7 @@ priv fn click(mut s: Screen, hwnd: u64, id: u64) needs { Sys, Win, Ui, FrameApi,
     if id >= 10 && id <= 14 { change_page(mut s,hwnd,id-10); return }
     if id == 20 || id == 21 {
         let dir = if id == 20 { s.prefs.other_folder.clone() } else { s.prefs.stream_folder.clone() }
-        if exists(dir) { open_dir(hwnd,dir) } else { notice(mut s,"Cartella non disponibile") }
+        if exists(dir) { open_dir(hwnd,dir) } else { notice(mut s,ui(s.it,"Folder unavailable","Cartella non disponibile")) }
         return
     }
     if id == 30 || id == 31 {
@@ -186,7 +192,7 @@ priv fn click(mut s: Screen, hwnd: u64, id: u64) needs { Sys, Win, Ui, FrameApi,
         edit_focus(edit)
         return
     }
-    if id == 32 { request_file(mut s,hwnd,choose_file(hwnd,"Trascrivi un file audio o video")); return }
+    if id == 32 { request_file(mut s,hwnd,choose_file(hwnd,ui(s.it,"Transcribe an audio or video file","Trascrivi un file audio o video"))); return }
     if id == 33 { request_download(mut s,hwnd); return }
     if id == 34 || id == 35 { s.prefs.audio = id == 35 }
     if id == 36 { choose_quality(mut s,hwnd) }
@@ -197,7 +203,7 @@ priv fn click(mut s: Screen, hwnd: u64, id: u64) needs { Sys, Win, Ui, FrameApi,
     if id == 38 { change_page(mut s,hwnd,3); return }
     if id == 39 { s.prefs.paused = !s.prefs.paused }
     if id == 40 {
-        if Win.alert(hwnd,wide("Rimuovere i lavori conclusi dalla cronologia? I file restano sul disco.").view_of(),wide("Cronologia").view_of(),0x124) == 6 {
+        if Win.alert(hwnd,wide(ui(s.it,"Clear finished jobs from history? Your files will stay on disk.","Rimuovere i lavori conclusi dalla cronologia? I file restano sul disco.")).view_of(),wide(ui(s.it,"History","Cronologia")).view_of(),0x124) == 6 {
             s.tasks.retain { j => j.phase < COMPLETE }
         }
     }

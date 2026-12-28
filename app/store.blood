@@ -15,6 +15,7 @@ priv struct Channel {
 
 @derive(std.Json)
 priv struct Settings {
+    priv ui_language: str = "auto"
     priv chapter_service: str = "Claude Code"
     priv chapter_claude: str = "sonnet"
     priv chapter_codex: str = ""
@@ -81,6 +82,7 @@ priv struct Task {
     priv quality: u64 = 0
     priv phase: u64 = 0
     priv retry: u64 = 0
+    priv finished_at: u64 = 0
     priv detail: str = ""
     priv pct: u64 = 0
 }
@@ -103,6 +105,7 @@ priv struct Screen {
     priv tools: str
     priv exe: str
     priv prefs: Settings
+    priv it: bool = false
     priv tasks: Vec<Task> = []
     priv running: Vec<Running> = []
     priv watcher: Watcher = Watcher {}
@@ -121,6 +124,7 @@ priv struct Screen {
     priv url_edit: u64 = 0
     priv key_edit: u64 = 0
     priv channel_edit: u64 = 0
+    priv quick: Quick = Quick {}
     priv tray: bool = false
     priv quit: bool = false
     priv copied: str = ""
@@ -142,16 +146,16 @@ priv fn notice(mut s: Screen, msg: str) needs { Win } {
     s.expires = Win.clock()+4600
 }
 priv fn work_path(dir: str, key: u64) -> str { "$dir\\md-$key" }
-priv fn format_name(p: Settings) -> str {
+priv fn format_name(p: Settings, it: bool) -> str {
     if p.audio {
-        if p.audio_format == "best" { return "Originale" }
+        if p.audio_format == "best" { return ui(it,"Original","Originale") }
         return std.text.ascii_upper_str(p.audio_format)
     }
-    if p.max_height == 0 { "Migliore" } else { "${p.max_height}p" }
+    if p.max_height == 0 { ui(it,"Best","Migliore") } else { "${p.max_height}p" }
 }
-priv fn engine(p: Settings) -> str {
+priv fn engine(p: Settings, it: bool) -> str {
     if p.transcription_engine == "cohere" { "Cohere 2B" }
-    else if p.transcription_engine == "cohere_twitch" { "Cohere su Twitch" }
+    else if p.transcription_engine == "cohere_twitch" { ui(it,"Cohere on Twitch","Cohere su Twitch") }
     else { "Whisper" }
 }
 priv fn engine_tools() -> str needs { std.sys.Env, Sys } {
@@ -183,6 +187,7 @@ priv fn restore(root: str) -> Screen needs { std.sys.Env, std.sys.Fs, Sys } {
         p.paused = false
         for i in 0..p.channels.len() { p.channels[i].enabled = false }
     }
+    if p.ui_language != "en" && p.ui_language != "it" { p.ui_language = "auto" }
     if p.other_folder == "" { p.other_folder = "$home\\Downloads" }
     if p.stream_folder == "" { p.stream_folder = "$home\\Videos\\Streaming" }
     if fresh && p.work_folder != "" { p.work_folder = "${p.work_folder}-Blood" }
@@ -191,6 +196,7 @@ priv fn restore(root: str) -> Screen needs { std.sys.Env, std.sys.Fs, Sys } {
     p.check_minutes = std.num.max(5u64,std.num.min(1440u64,p.check_minutes))
     let s = Screen { root: root.clone(), tools: tools.clone(), exe: path_of_exe(), prefs: move p }
     let system = std.sys.Env.var("SystemRoot") ?? "C:\\Windows"
+    s.it = italian(s.prefs.ui_language,Sys.user_language())
     s.curl = "$system\\System32\\curl.exe"
     s.available = exists("$tools\\yt-dlp.exe") && exists("$tools\\ffmpeg.exe") && exists("$tools\\ffprobe.exe")
     s.whisper_ok = exists("$tools\\whisper\\whisper-cli.exe") && exists("$tools\\models\\ggml-${s.prefs.whisper_model}.bin")
@@ -240,12 +246,12 @@ priv fn supports_embed(path: str) -> bool {
 }
 priv fn add_task(mut s: Screen, source: str, local: bool, audio: bool, subs: bool) -> bool needs { Sys, Win, std.sys.Fs } {
     if (!local && !valid_url(source)) || (local && (!exists(source) || (Sys.attrs(wide(source).view_of()) & 16) != 0)) {
-        notice(mut s,if local { "File non disponibile" } else { "Inserisci un link HTTP o HTTPS valido" })
+        notice(mut s,if local { ui(s.it,"File unavailable","File non disponibile") } else { ui(s.it,"Enter a valid HTTP or HTTPS link","Inserisci un link HTTP o HTTPS valido") })
         return false
     }
     for job in s.tasks {
         if job.phase < COMPLETE && job.source == source && job.audio == audio {
-            notice(mut s,"Elemento già in coda")
+            notice(mut s,ui(s.it,"Already in the queue","Elemento già in coda"))
             return false
         }
     }
@@ -254,11 +260,11 @@ priv fn add_task(mut s: Screen, source: str, local: bool, audio: bool, subs: boo
     let p = s.prefs
     let cohere = p.transcription_engine == "cohere" || (p.transcription_engine == "cohere_twitch" && (site == "twitch" || (local && twitch_file(source))))
     if s.edit != 0 && !s.available {
-        notice(mut s,"Chiudi l’app e avvia Setup.cmd per installare gli strumenti")
+        notice(mut s,ui(s.it,"Close the app and run Setup.cmd to install the tools","Chiudi l’app e avvia Setup.cmd per installare gli strumenti"))
         return false
     }
     if s.edit != 0 && subs && ((cohere && !s.cohere_ok) || (!cohere && !s.whisper_ok)) {
-        notice(mut s,if cohere { "Installa Cohere con Setup.cmd o scegli Whisper" } else { "Installa Whisper con Setup.cmd o scegli Cohere" })
+        notice(mut s,if cohere { ui(s.it,"Install Cohere with Setup.cmd or choose Whisper","Installa Cohere con Setup.cmd o scegli Whisper") } else { ui(s.it,"Install Whisper with Setup.cmd or choose Cohere","Installa Whisper con Setup.cmd o scegli Cohere") })
         return false
     }
     let target = if local { parent(source) } else if site == "" { p.other_folder.clone() } else { p.stream_folder.clone() }

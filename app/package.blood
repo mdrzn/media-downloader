@@ -1,6 +1,6 @@
 Package {
     name: "app"
-    version: "2.0.0"
+    version: "2.1.0"
     windows: Windows {
         icon: "media.ico"
         product: "Media Downloader"
@@ -92,9 +92,11 @@ Package {
             "GetFocus",
             "GetKeyState",
             "GetLastError",
+            "GetLocalTime",
             "GetMessageW",
             "GetModuleFileNameW",
             "GetModuleHandleW",
+            "GetMonitorInfoW",
             "GetOpenFileNameW",
             "GetProcAddress",
             "GetStdHandle",
@@ -103,6 +105,7 @@ Package {
             "GetSystemTimeAsFileTime",
             "GetTextExtentPoint32W",
             "GetTickCount64",
+            "GetUserDefaultUILanguage",
             "GetWindowLongPtrW",
             "GetWindowTextLengthW",
             "GetWindowTextW",
@@ -120,6 +123,7 @@ Package {
             "LoadIconW",
             "LoadLibraryExW",
             "MessageBoxW",
+            "MonitorFromRect",
             "MoveFileExW",
             "MultiByteToWideChar",
             "OpenClipboard",
@@ -136,6 +140,8 @@ Package {
             "RtlMoveMemory",
             "SHBrowseForFolderW",
             "SHGetPathFromIDListW",
+            "SHOpenFolderAndSelectItems",
+            "SHParseDisplayName",
             "SaveDC",
             "ScreenToClient",
             "SelectObject",
@@ -175,6 +181,7 @@ Package {
             "media_proc",
             "memcpy",
             "memmove",
+            "quick_proc",
         ]
         windows: Link { libs: ["user32", "gdi32", "dwmapi", "comdlg32", "shell32", "gdiplus", "ole32", "advapi32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }

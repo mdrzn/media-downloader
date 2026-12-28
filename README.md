@@ -1,81 +1,100 @@
-# Media Downloader per Windows <a href="https://github.com/mdrzn/media-downloader/releases"><img align="right" height="20" src="https://img.shields.io/github/downloads/mdrzn/media-downloader/total?label=download&amp;color=26af92" alt="Download delle release"></a>
+# Media Downloader for Windows <a href="https://github.com/mdrzn/media-downloader/releases"><img align="right" height="20" src="https://img.shields.io/github/downloads/mdrzn/media-downloader/total?label=downloads&amp;color=26af92" alt="Release downloads"></a>
+
+**English** · [Italiano](README.it.md)
 
 [![Windows x64](https://img.shields.io/badge/Windows-x64-2870b8)](https://github.com/mdrzn/media-downloader/releases/latest)
-[![Licenza](https://img.shields.io/badge/licenza-GPL--3.0--or--later-79889a)](LICENSE)
+[![License](https://img.shields.io/badge/license-GPL--3.0--or--later-79889a)](LICENSE)
 
-Scarica video e audio, segui i VOD di Twitch e Kick e genera sottotitoli sul tuo PC. Se vuoi saltare da un argomento all’altro in una diretta di diverse ore, puoi trasformare i sottotitoli in capitoli navigabili.
+Download video and audio, follow Twitch and Kick channels for new VODs, and generate subtitles on your PC. For long streams, you can turn a subtitle file into chapters and jump to a topic in your video player.
 
-**[Scarica Media Downloader per Windows x64](https://github.com/mdrzn/media-downloader/releases/latest)** · [Versione precedente per .NET](https://github.com/mdrzn/media-downloader-dotnet)
+**[Download Media Downloader for Windows x64](https://github.com/mdrzn/media-downloader/releases/latest)** · [Previous .NET edition](https://github.com/mdrzn/media-downloader-dotnet)
 
-![Download e coda dei lavori](docs/Download.png)
+![Download and queue](docs/download-en.png)
 
-## Installazione
+Choose **System**, **English** or **Italiano** under **Settings → App language**. The system option follows your Windows display language, using Italian for Italian locales and English elsewhere. The change takes effect immediately and is saved for the next launch. Speech recognition has its own language settings.
 
-1. Estrai lo ZIP della release. L’interfaccia è scritta in Blood e usa Win32. È in italiano e funziona senza .NET.
-2. Avvia `Setup.cmd` e scegli i componenti da installare. Se hai già l’edizione .NET con gli strumenti installati, puoi saltare questo passaggio e riutilizzarli in lettura.
-3. Apri `MediaDownloaderBlood.exe`. Se Windows segnala che manca VCRUNTIME140.dll, installa il [runtime Visual C++ x64](https://aka.ms/vs/17/release/vc_redist.x64.exe).
+<a name="installazione"></a>
 
-| Scelta in Setup | Componenti | Spazio installato indicativo |
+## Installation
+
+1. Extract the release ZIP. The app is written in Blood and uses Win32. It runs without .NET.
+2. Run `Setup.cmd` and choose the components you need. If the .NET edition already has your tools and models, you can skip setup. The Blood edition will reuse them without modifying that installation.
+3. Open `MediaDownloaderBlood.exe`. If Windows reports a missing VCRUNTIME140.dll, install the [Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
+
+| Setup option | Components | Approx. installed size |
 | --- | --- | ---: |
-| 1 | yt-dlp, FFmpeg e FFprobe | 356 MiB |
-| 2 | Download e Cohere Transcribe 2, 2B FP16 | 5,4 GiB |
-| 3 | Download e Whisper large-v3-turbo | 3,1 GiB |
-| 4 | Download ed entrambi i motori | 8,1 GiB |
+| 1 | yt-dlp, FFmpeg and FFprobe | 356 MiB |
+| 2 | Downloads and Cohere Transcribe 2, 2B FP16 | 5.4 GiB |
+| 3 | Downloads and Whisper large-v3-turbo | 3.1 GiB |
+| 4 | Downloads and both engines | 8.1 GiB |
 
-Lo ZIP contiene l’app e lo script di installazione. I componenti si scaricano a parte e richiedono spazio aggiuntivo durante l’estrazione. Setup controlla gli hash SHA-256 e installa i file in `%LOCALAPPDATA%\MediaDownloaderBlood\tools`. Puoi rieseguirlo con l’app chiusa per aggiornare yt-dlp o aggiungere un motore. In PowerShell puoi usare `./Setup.ps1 -Mode All` oppure `Basic`, `Cohere`, `Whisper`.
+The ZIP includes the app and setup scripts. Setup downloads the selected components, checks their SHA-256 hashes and installs them in `%LOCALAPPDATA%\MediaDownloaderBlood\tools`. Leave extra space for extraction. To update yt-dlp or add an engine, close the app and run setup again. In PowerShell, use `.\Setup.ps1 -Mode All` or choose `Basic`, `Cohere` or `Whisper`.
 
-Le build di trascrizione distribuite da Setup sono per GPU NVIDIA con driver compatibili con CUDA 12. Consulta le schede di [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0), della [conversione GGUF](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf) e di [Whisper](https://huggingface.co/ggerganov/whisper.cpp) per i modelli e le licenze. Usa solo contenuti che hai il diritto di scaricare ed elaborare.
+Setup offers NVIDIA GPU builds for transcription. Use a CUDA 12 compatible driver. See the [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0), [GGUF conversion](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf) and [Whisper](https://huggingface.co/ggerganov/whisper.cpp) model pages for their licenses. Only download and process media you have the right to use.
 
-## Prima prova
+## First download
 
-1. Incolla un link in **Download**, scegli Video o Audio e imposta la qualità. Se vuoi provare soltanto il download, spegni **Sottotitoli** prima di premere **Scarica**.
-2. Per un video già sul disco, scegli il motore in basso a sinistra, quindi usa **Trascrivi file** o trascina il video nella finestra. **Cohere su Twitch** riconosce i link Twitch e i nomi che terminano in `[v1234]` prima dell’estensione. **Cohere 2B** usa Cohere per tutti i file. Per i VOD in inglese scegli `en` in Impostazioni.
-3. Trovi i risultati in **Cronologia**. Un clic su un lavoro concluso apre la cartella. Il menu con i tre puntini consente di riprovare, consultare i log o rimuovere la voce.
-4. **Sospendi la coda** blocca l’avvio di nuovi lavori. I processi già attivi proseguono. Per annullare un singolo lavoro usa la croce sulla sua riga. I frammenti di download e i log possono rimanere nella cartella di lavoro per il tentativo successivo.
-5. Con **Chiudi nell’area di notifica** attivo, la X nasconde la finestra. Per uscire usa **Ctrl+Q** o il menu dell’icona verde nell’area di notifica. La coda riparte alla successiva apertura.
+1. Paste a link in **Download**, select **Video** or **Audio**, then pick a quality or format. Turn off **Subtitles** if you only want the media file.
+2. For a file already on disk, choose an engine in the lower left. Click **Transcribe file** or drag the file into the window. **Cohere on Twitch** recognizes Twitch links and files whose names end in a VOD ID like `[v1234]` before the extension. Other sources use Whisper. Select **Cohere 2B** for all sources. For English VODs, set the Cohere language to `en`.
+3. Check **History** for results. Click a completed job to open its folder. Use the three-dot menu to retry a job, open its log folder or remove it from history.
+4. To cancel an active job, click the cross on its row. Partial downloads and logs may remain in the working folder for a retry.
+5. With **Close to system tray** enabled, the window close button hides the app. Press **Ctrl+Q** or choose **Quit** from the tray to exit. The app restores the queue on the next launch.
 
-## File, canali e impostazioni
+## Quick view
 
-Al primo avvio, l’app legge le preferenze compatibili della versione C# e salva una copia in `%APPDATA%\MediaDownloaderBlood`. Coda, cronologia, stato dei canali e cartella di lavoro sono separati. Le cartelle finali dei media possono coincidere. Evita di scaricare contemporaneamente lo stesso contenuto nelle due app.
+Hover over the system tray icon to check the queue and the next channel check. Left-click to open the main window. Right-click for quick actions while the window stays hidden.
 
-Il monitoraggio degli appunti, Ctrl+Alt+D, l’uso dei cookie e i controlli automatici dei singoli canali partono disattivati. Se servono cookie, scegli il file in Impostazioni e abilita l’opzione. Il downloader usa una copia temporanea per ciascun lavoro. Nel profilo possono essere salvati indirizzi dei video e percorsi locali. Controlla i log prima di condividerli.
+<img src="docs/quick-en.png" width="420" alt="Quick view with queue status, channels and recent files">
 
-In **Canali**, aggiungi un link Twitch o Kick e attiva il canale. Al primo controllo l’app registra i VOD già presenti. I controlli successivi cercano le novità e rimandano il VOD più recente durante una diretta. Il menu del canale permette di richiedere l’ultimo VOD concluso. Per evitare duplicati lascia attiva l’automazione in una sola versione.
+*Example with sample filenames.*
 
-L’app produce un SRT con il codice lingua, ad esempio `video.en.srt`. Se il file esiste, conserva il precedente. Per i file locali con incorporamento abilitato crea una copia `.sub.mp4` o equivalente, senza ricodificare il video. Disattiva l’incorporamento per produrre solo l’SRT e risparmiare spazio. Per un nuovo download con incorporamento la versione finale contiene la traccia di testo. Se il passaggio fallisce, controlla Cronologia.
+- Select a recent file to highlight it in File Explorer. **CC** means the job produced subtitles.
+- Open **Channels** to check for new videos or download a channel’s latest finished VOD. **Open folder** gives you a choice of destinations.
+- **Pause queue** keeps new jobs from starting. Active jobs continue.
+- Navigate with ↑ and ↓, select with Enter and go back or dismiss with Esc. Choose **Quit** to exit the app.
 
-## Capitoli per argomento
+## Files, channels and privacy
 
-In **Impostazioni → Capitoli** scegli un servizio, indica il modello e premi **Salva**. Puoi cambiare servizio senza perdere i modelli salvati.
+On first launch the app copies compatible preferences from the .NET edition into `%APPDATA%\MediaDownloaderBlood`. Each edition has its own queue, history, channel state and working folder. Output folders can overlap. Avoid downloading the same content in both apps at once.
 
-![Scelta del modello in OpenRouter](docs/Capitoli.png)
+Clipboard monitoring, Ctrl+Alt+D, cookies and automatic channel checks start disabled. To use cookies, choose a Netscape cookies file under **Settings** and enable it. The downloader uses a temporary copy per job. Your profile may contain media URLs and local paths. Review logs before sharing them.
 
-| Servizio | Come configurarlo |
+In **Channels**, add a Twitch or Kick link and enable monitoring. The first check records existing VODs. Later checks download new ones and defer the newest VOD while the channel is live. You can also request the latest finished VOD from the channel menu. Keep automatic monitoring enabled in only one edition to avoid duplicates.
+
+The app writes a language-tagged SRT such as `video.en.srt` and preserves any existing file. For local inputs, embedding creates a copy such as `video.sub.mp4` without re-encoding the video. Disable embedding to save disk space and keep only the SRT alongside your original. New downloads with embedding enabled include a subtitle track. Check **History** if the last step fails.
+
+## Topic chapters
+
+In **Settings → Chapters**, select a provider, choose a model and click **Save**. You can switch providers without losing saved model preferences.
+
+![Choosing an OpenRouter model](docs/chapters-en.png)
+
+| Provider | Configuration |
 | --- | --- |
-| Claude Code | Installa la CLI nella distribuzione WSL predefinita e accedi. Puoi scegliere un alias come `sonnet` o lasciare il campo vuoto per usare il modello predefinito. |
-| Codex | Accedi da WSL e scegli un modello disponibile per il tuo account. Anche qui puoi lasciare vuoto il campo. |
-| OpenRouter | Premi **Carica modelli**, digita una parte del nome per filtrare e premi **Scegli modello**. Inserisci una chiave [OpenRouter](https://openrouter.ai/keys). |
-| API compatibile | Inserisci l’URL completo di Chat Completions e l’ID del modello. Usa HTTPS o un server locale come `http://127.0.0.1:8080/v1/chat/completions`. La chiave è facoltativa per server che non richiedono autenticazione. |
+| Claude Code | Install the CLI in your default WSL distribution and sign in. Choose an alias such as `sonnet` or leave the field blank for the CLI default. |
+| Codex | Sign in from WSL. Choose a model available to your account or leave the field blank for the default. |
+| OpenRouter | Click **Load models**, type part of a name to filter and use **Choose model**. Enter an [OpenRouter key](https://openrouter.ai/keys). |
+| Compatible API | Enter the full Chat Completions URL and model ID. Use HTTPS or a local server such as `http://127.0.0.1:8080/v1/chat/completions`. Leave the key blank for a server without authentication. |
 
-Per i servizi con chiave serve curl 8.3 o successivo in Windows. Windows conserva la chiave in Gestione credenziali, associata all’indirizzo del servizio. Per sostituirla inserisci la nuova chiave e salva. Per eliminarla usa **Rimuovi**.
+API key support requires Windows curl 8.3 or later. Windows Credential Manager stores each key under its provider URL. Save a new key to replace the current one, or click **Remove** to delete it.
 
-Premi **Scegli video** nella pagina Capitoli oppure **Genera capitoli** dal menu di un video in Cronologia. L’app cerca l’SRT accanto al video. Se manca o ci sono più lingue, puoi selezionarlo. Prima di procedere controlla il nome del file e la destinazione nella conferma. La trascrizione audio è locale. La generazione dei capitoli invia al servizio scelto estratti di testo con i tempi e può consumare credito. Il catalogo OpenRouter si carica su richiesta.
+Click **Choose video** on the Chapters page or **Generate chapters** on a video in History. The app looks for a matching SRT next to the video. You can choose one if the subtitle file is missing or several languages are available. Review the file and destination before confirming. Speech recognition runs locally. Chapter generation sends timestamped text excerpts to the selected provider and may incur charges. The OpenRouter catalog loads on request.
 
-Il risultato è una copia come `video.chapters.mp4` nella stessa cartella, con i capitoli incorporati e senza ricodifica del video. Serve spazio per la copia. L’app conserva l’originale e rifiuta di sovrascrivere una copia già presente. I titoli prodotti dal modello possono contenere errori.
+The app writes a separate file such as `video.chapters.mp4` next to the original without re-encoding the video. Allow space for the copy. Existing copies are preserved. Model-generated chapter titles and timings can be inaccurate.
 
-## Scorciatoie
+## Keyboard shortcuts
 
-| Tasti | Azione |
+| Keys | Action |
 | --- | --- |
-| Ctrl+V | Incolla un link |
-| Ctrl+L | Seleziona il campo del link |
-| Ctrl+O | Scegli un file da trascrivere |
-| Ctrl+1 / 2 / 3 / 4 / 5 | Download, Cronologia, Canali, Impostazioni, Capitoli |
-| Ctrl+, | Impostazioni |
-| Ctrl+Alt+D | Mostra l’app e incolla dagli appunti, se abilitato |
-| Ctrl+Q | Esci |
+| Ctrl+V | Paste a link |
+| Ctrl+L | Select the link field |
+| Ctrl+O | Choose a local file to transcribe |
+| Ctrl+1 / 2 / 3 / 4 / 5 | Download, History, Channels, Settings, Chapters |
+| Ctrl+, | Open Settings |
+| Ctrl+Alt+D | Show the app and paste from the clipboard when enabled |
+| Ctrl+Q | Quit |
 
-Da PowerShell, questi comandi raggiungono anche la finestra già aperta.
+These PowerShell commands also work with a running instance.
 
 ```powershell
 .\MediaDownloaderBlood.exe --settings
@@ -85,13 +104,13 @@ Da PowerShell, questi comandi raggiungono anche la finestra già aperta.
 .\MediaDownloaderBlood.exe --pause
 .\MediaDownloaderBlood.exe --resume
 .\MediaDownloaderBlood.exe --check
-.\MediaDownloaderBlood.exe --latest nomeCanale
+.\MediaDownloaderBlood.exe --latest channelName
 .\MediaDownloaderBlood.exe --quit
 ```
 
-## Compilazione e verifiche
+## Building and testing
 
-Servono Blood 0.0.24 per Windows x64 e una toolchain di collegamento Windows compatibile. Lo script compila da una copia temporanea per poter conservare il progetto anche su un volume diverso da quello di sistema. Chiudi la versione Blood prima di ricompilare.
+Use Blood 0.0.24 for Windows x64 with a compatible Windows linker. The build script stages a temporary copy so you can keep the source on another drive. If the app is running, add `-OutputDirectory .\dist` to the build command and use the executable in that directory.
 
 ```powershell
 .\tools\build.ps1 -Test
@@ -101,8 +120,8 @@ python tests\chapters.py
 python tests\gpu.py "E:\Video\clip.mp4" --mode cohere --seconds 90
 ```
 
-Python serve solo ai test d’integrazione. Il test locale serve un video sintetico su loopback. Il test GPU estrae una clip temporanea, verifica i tempi dell’SRT, la lingua della traccia incorporata e l’integrità del file della prova. Per eseguire il test usa parlato inglese. I modi supportati sono `cohere`, `whisper` e `download`.
+Only the integration tests need Python. The smoke and chapter tests use synthetic files and local HTTP servers. The GPU test extracts a temporary clip and verifies SRT timings, the embedded track language and the original clip’s integrity. Use English speech for this test. Available modes are `cohere`, `whisper` and `download`.
 
-## Licenza
+## License
 
-GPL-3.0-or-later, come Media Downloader. Le componenti di disegno e gestione della finestra derivate da Doppler sono accompagnate dalla licenza MIT in LICENSE-Doppler.txt. Le licenze del runtime Blood sono incluse nella cartella del progetto.
+GPL-3.0-or-later. The drawing and window components derived from Doppler include the MIT license in LICENSE-Doppler.txt. Blood runtime notices are included in this repository.

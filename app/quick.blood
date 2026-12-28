@@ -1,0 +1,225 @@
+namespace app
+
+@repr(C)
+@derive(Copy)
+priv struct MonitorDetails {
+    priv size: u32 = 40
+    priv monitor: Box = Box {}
+    priv work: Box = Box {}
+    priv flags: u32 = 0
+}
+@repr(C)
+@derive(Copy)
+priv struct LocalTime {
+    priv date: [u16;4] = [0u16;4]
+    priv hour: u16 = 0
+    priv minute: u16 = 0
+    priv second: u16 = 0
+    priv ms: u16 = 0
+}
+priv struct QuickRow {
+    priv id: u64
+    priv text: str
+    priv right: str = ""
+    priv icon: u16 = 0
+    priv tint: u32 = SOFT
+    priv y: i32 = 0
+    priv height: i32 = 34
+}
+priv struct Quick {
+    priv hwnd: u64 = 0
+    priv hover: u64 = 0
+    priv pressed: u64 = 0
+    priv keyboard: bool = false
+    priv mode: u64 = 0
+    priv offset: u64 = 0
+    priv rows: Vec<QuickRow> = []
+    priv area: Box = Box {}
+    priv anchor: FramePoint = FramePoint { x: 0, y: 0 }
+    priv dpi: i32 = 96
+    priv next_paint: u64 = 0
+    priv last_tip: str = ""
+    priv next_tip: u64 = 0
+}
+
+@c_fn("quick_proc")
+pub fn quick_proc(hwnd: u64, kind: u32, wp: u64, lp: u64) -> u64 {
+    provide { Win } {
+        if kind == 16 || (kind == 6 && (wp & 65535) == 0) {
+            let _ = Win.show(hwnd,0)
+            return 0
+        }
+        if kind == 20 || kind == 0x317 || kind == 0x318 {
+            if wp != 0 { blit_frame(hwnd,wp) }
+            return 1
+        }
+        Win.default_proc(hwnd,kind,wp,lp)
+    }
+}
+priv fn quick_window() -> u64 needs { Win } {
+    let buf: [u16;64] = [0u16;64]
+    let name = Win.address(mut buf[0..64],wide("MediaDownloaderBloodQuick").view_of(),64)
+    let instance = Win.instance(0)
+    let wc = WndClass { callback: Win.quick_addr().raw(), instance, cursor: Win.cursor(0,32512), name }
+    let id = Win.register(wc)
+    if id == 0 { return 0 }
+    // A separate tool window keeps the queue running while the menu is open.
+    let hwnd = Win.create(0x88,id.to_u64(),wide("Media Downloader").view_of(),0x80000000,0,0,1,1,0,0,instance,0)
+    if hwnd != 0 {
+        let _ = Win.attr(hwnd,20,Word { value: 1 },4)
+        let _ = Win.attr(hwnd,33,Word { value: 2 },4)
+    }
+    hwnd
+}
+priv fn active_channels(s: Screen) -> u64 {
+    let n = 0u64
+    for ch in s.prefs.channels { if ch.enabled { n += 1 } }
+    n
+}
+priv fn pending_count(s: Screen) -> u64 {
+    let n = 0u64
+    for j in s.tasks { if j.phase < COMPLETE { n += 1 } }
+    n
+}
+priv fn quick_status(s: Screen) -> str {
+    if s.save_error { return ui(s.it,"Save failed","Errore salvataggio") }
+    if !s.available { return ui(s.it,"Missing tools","Strumenti mancanti") }
+    let count = pending_count(s)
+    if s.prefs.paused { return ui(s.it,"Queue paused","Coda sospesa") }
+    if count == 0 { return ui(s.it,"Ready","Pronto") }
+    let n = s.running.len()
+    let waiting = count-std.num.min(n,count)
+    if s.it { "$n in corso  ·  $waiting in attesa" } else { "$n running  ·  $waiting waiting" }
+}
+priv fn next_clock(ms: u64, t: LocalTime) -> str {
+    let minutes = (t.hour.to_u64()*60+t.minute.to_u64()+(ms+t.ms.to_u64()+t.second.to_u64()*1000)/60000)%1440
+    "${pad(minutes/60)}:${pad(minutes%60)}"
+}
+priv fn channel_status(s: Screen) -> str needs { Ui, Win } {
+    let n = active_channels(s)
+    if s.watcher.child.handle != 0 || !s.watcher.queue.is_empty() { return ui(s.it,"Checking channels…","Controllo canali…") }
+    if n == 0 { return ui(s.it,"No active channels","Nessun canale attivo") }
+    let count = if n == 1 { ui(s.it,"1 channel","1 canale") } else { if s.it { "$n canali" } else { "$n channels" } }
+    if s.prefs.paused { return "$count  ·  ${ui(s.it,"Checks paused","Controlli sospesi")}" }
+    let t = LocalTime {}
+    Ui.local_time(mut t)
+    let next = next_clock(s.watcher.next-std.num.min(s.watcher.next,Win.clock()),t)
+    if s.it { "$count  ·  Prossimo controllo alle $next" } else { "$count  ·  Next check at $next" }
+}
+priv fn refresh_tip(mut s: Screen, hwnd: u64) needs { Win, Ui } {
+    if !s.tray || Win.clock() < s.quick.next_tip { return }
+    s.quick.next_tip = Win.clock()+3000
+    let text = "Media Downloader  ·  ${quick_status(s)}\n${channel_status(s)}"
+    if text == s.quick.last_tip { return }
+    let data = NotifyIcon { hwnd, icon: 0, flags: 4 }
+    let _ = Win.address(mut data.tip[0..128],wide(text).view_of(),128)
+    if Win.shell(1,data) != 0 { s.quick.last_tip = move text }
+}
+priv fn recent_path(j: Task) -> str {
+    if j.media != "" { j.media.clone() }
+    else if j.local && !j.chapters && j.srt != "" { j.srt.clone() }
+    else { j.file.clone() }
+}
+priv fn completion(j: Task) -> u64 { if j.finished_at != 0 { j.finished_at } else { j.id } }
+
+// Parallel downloads can finish out of order. Keep only the newest few items.
+priv fn recent_jobs(tasks: Vec<Task>, limit: u64) -> Vec<u64> {
+    let ids: Vec<u64> = []
+    if limit == 0 { return ids }
+    for i in 0..tasks.len() {
+        let j = tasks[i]
+        if j.phase != COMPLETE || j.file == "" { continue }
+        if ids.len() == limit {
+            if completion(j) <= completion(tasks[ids[limit-1]]) { continue }
+            ids[limit-1] = i
+        } else { ids.push(i) }
+        let k = ids.len()-1
+        while k > 0 && completion(tasks[ids[k-1]]) < completion(j) {
+            ids[k] = ids[k-1]
+            k -= 1
+        }
+        ids[k] = i
+    }
+    ids
+}
+priv fn recent_age(it: bool, timestamp: u64, current: u64) -> str {
+    let seconds = (current-std.num.min(current,timestamp))/10000000
+    if seconds < 60 { return ui(it,"Now","Ora") }
+    if seconds < 3600 { return "${seconds/60} min" }
+    if seconds < 86400 { return "${seconds/3600} h" }
+    if it { "${seconds/86400} g" } else { "${seconds/86400} d" }
+}
+priv fn quick_section(text: str) -> QuickRow {
+    QuickRow { id: 0, text: text.clone(), height: 30 }
+}
+priv fn quick_link(id: u64, icon: u16, text: str, right: str) -> QuickRow {
+    QuickRow { id, icon, text: text.clone(), right: right.clone() }
+}
+priv fn quick_rows(s: Screen, room: i32) -> Vec<QuickRow> needs { Sys } {
+    let it = s.it
+    let rows: Vec<QuickRow> = []
+    if s.quick.mode != 0 {
+        rows.push(quick_link(90,0xe72b,ui(it,"Back","Indietro"),"Esc"))
+        if s.quick.mode == 1 {
+            rows.push(quick_section(ui(it,"Channels","Canali")))
+            rows.push(quick_link(8,0xe8da,ui(it,"Manage channels","Gestisci canali"),"Ctrl 3"))
+            rows.push(quick_link(9,0xe72c,ui(it,"Check now","Controlla ora"),""))
+            if !s.prefs.channels.is_empty() {
+                rows.push(quick_section(ui(it,"Download latest finished VOD","Scarica l’ultimo VOD concluso")))
+                let per_page = std.num.max(1i32,(room-310)/34).to_u64()
+                let first = std.num.min(s.quick.offset,s.prefs.channels.len()-1)
+                let end = std.num.min(first+per_page,s.prefs.channels.len())
+                if first > 0 { rows.push(quick_link(91,0xe70e,ui(it,"Previous","Precedenti"),"")) }
+                for i in first..end {
+                    let channel = s.prefs.channels[i]
+                    rows.push(quick_link(1000+i,0xe896,channel.name,channel.platform))
+                }
+                if end < s.prefs.channels.len() { rows.push(quick_link(92,0xe70d,ui(it,"More channels","Altri canali"),"")) }
+            }
+        } else {
+            rows.push(quick_section(ui(it,"Open folder","Apri cartella")))
+            rows.push(quick_link(20,0xe896,ui(it,"Downloads","File scaricati"),""))
+            rows.push(quick_link(21,0xe8da,"Streaming",""))
+            rows.push(quick_link(22,0xe8b7,ui(it,"Working folder","Cartella di lavoro"),""))
+            rows.push(quick_link(23,0xe8b7,ui(it,"App data","Dati dell’app"),""))
+        }
+        return rows
+    }
+    let current = now()
+    rows.push(quick_link(1,0xe71b,ui(it,"Download link…","Scarica link…"),"Ctrl L"))
+    rows.push(quick_link(2,0xe8a5,ui(it,"Transcribe file…","Trascrivi file…"),"Ctrl O"))
+    rows.push(quick_link(3,0xe8fd,ui(it,"Add topic chapters…","Crea capitoli per argomento…"),"Ctrl 5"))
+    // 9 actions, two separators, footer and up to two section headings.
+    let fixed = QUICK_TOP+9*34+2*13+9+if s.running.is_empty() { 30i32 } else { 60i32 }
+    let budget = std.num.max(0i32,(room-fixed)/34).to_u64()
+    let active_slots = std.num.min(2u64,budget)
+    let shown = 0u64
+    for i in 0..s.tasks.len() {
+        if shown >= active_slots { break }
+        let j = s.tasks[i]
+        if j.phase >= COMPLETE || !active(s,j.id) { continue }
+        if shown == 0 { rows.push(quick_section(ui(it,"In progress","In corso"))) }
+        let progress = if j.pct > 0 { "${j.pct}%" } else { phase_text(j,it) }
+        let name = if j.title == j.source && !j.local { ui(it,"Resolving link…","Analisi del link…") } else { j.title.clone() }
+        rows.push(QuickRow { id: 10000+i, text: move name, right: progress.clone(), icon: 0xe896, tint: MINT })
+        shown += 1
+    }
+    let slots = std.num.min(8u64,budget-shown)
+    let recent = recent_jobs(s.tasks,slots)
+    if !recent.is_empty() { rows.push(quick_section(ui(it,"Recent files  ·  Show in Explorer","File recenti  ·  Mostra in Esplora file"))) }
+    for i in recent {
+        let j = s.tasks[i]
+        let age = recent_age(it,completion(j),current)
+        let info = if j.chapters { ui(it,"Chapters","Capitoli") } else if j.srt != "" { "CC" } else { "" }
+        rows.push(quick_link(10000+i,if j.audio { 0xe8d6u16 } else { 0xe714u16 },base_name(recent_path(j)),if info == "" { age } else { "$info  ·  $age" }))
+    }
+    rows.push(QuickRow { id: 0, text: "", height: 13 })
+    rows.push(quick_link(4,0xe8da,ui(it,"Channels","Canali"),"›"))
+    rows.push(quick_link(5,if s.prefs.paused { 0xe768u16 } else { 0xe769u16 },if s.prefs.paused { ui(it,"Resume queue","Riprendi la coda") } else { ui(it,"Pause queue","Sospendi la coda") },""))
+    rows.push(quick_link(6,0xe8b7,ui(it,"Open folder","Apri cartella"),"›"))
+    rows.push(quick_link(7,0xe713,ui(it,"Settings","Impostazioni"),"Ctrl ,"))
+    rows.push(quick_link(10,0xe81c,ui(it,"History and logs","Cronologia e log"),"Ctrl 2"))
+    rows.push(QuickRow { id: 0, text: "", height: 13 })
+    rows.push(quick_link(11,0xe8bb,ui(it,"Quit","Esci"),"Ctrl Q"))
+    rows
+}

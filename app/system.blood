@@ -40,6 +40,7 @@ priv shareable extern service Sys {
     fn free(data: u64) = "CredFree";
     fn read_credential(mut dest: Credential, data: u64, size: u64) = "RtlMoveMemory";
     fn set_env(@ptr name: [u16], @ptr value: [u16]) -> i32 = "SetEnvironmentVariableW";
+    fn user_language() -> u16 = "GetUserDefaultUILanguage";
     fn std_handle(kind: i32) -> u64 = "GetStdHandle";
     fn module(h: u64, @ptr mut name: [u16], cap: u32) -> u32 = "GetModuleFileNameW";
     fn attrs(@ptr name: [u16]) -> u32 = "GetFileAttributesW";

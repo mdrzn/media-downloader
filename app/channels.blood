@@ -30,7 +30,7 @@ priv fn start_scan(mut s: Screen, index: u64, latest: bool, live: bool) needs { 
     s.watcher.latest = latest
     s.watcher.checking_live = live
     s.watcher.child = start("${s.tools}\\yt-dlp.exe",args,"${s.root}\\channels.log",s.root)
-    s.prefs.channels[index].result = if s.watcher.child.handle == 0 { "Avvio non riuscito" } else { "Controllo…" }
+    s.prefs.channels[index].result = if s.watcher.child.handle == 0 { "Could not start" } else { "Checking…" }
 }
 priv fn seen(ch: Channel, key: str) -> bool {
     for old in ch.seen { if old == key { return true } }
@@ -59,7 +59,7 @@ priv fn apply_scan(mut s: Screen, i: u64, live: bool) needs { Sys, Win, std.sys.
     if !initial && !latest && !links.is_empty() {
         let free = 0u64
         if Sys.disk(wide(s.prefs.stream_folder).view_of(),mut free,0,0) == 0 || free/1073741824 < s.prefs.min_free_gb {
-            s.prefs.channels[i].result = "Controlla lo spazio disponibile"
+            s.prefs.channels[i].result = "Check available disk space"
             return
         }
     }
@@ -78,9 +78,9 @@ priv fn apply_scan(mut s: Screen, i: u64, live: bool) needs { Sys, Win, std.sys.
         if !latest { s.prefs.channels[i].seen.push(ids[idx].clone()) }
     }
     if !latest { s.prefs.channels[i].initialized = true }
-    let status = if initial { "Registrati ${ids.len()} VOD" } else if count == 0 { "Nessun nuovo VOD" } else { "$count aggiunti alla coda" }
+    let status = if initial { "${ids.len()} VODs indexed" } else if count == 0 { "No new VODs" } else { "$count queued" }
     s.prefs.channels[i].result = status.clone()
-    if latest { notice(mut s,status) }
+    if latest { notice(mut s,status_text(s.it,status)) }
 }
 priv fn watcher_step(mut s: Screen) -> bool needs { Sys, Win, std.sys.Fs } {
     if s.watcher.child.handle != 0 {
@@ -94,8 +94,8 @@ priv fn watcher_step(mut s: Screen) -> bool needs { Sys, Win, std.sys.Fs } {
         if !s.watcher.latest && !s.prefs.channels[i].enabled { return true }
         if !s.watcher.checking_live {
             if code != 0 {
-                s.prefs.channels[i].result = "Controllo fallito"
-                notice(mut s,"Verifica il canale e la connessione")
+                s.prefs.channels[i].result = "Check failed"
+                notice(mut s,ui(s.it,"Check the channel and your internet connection","Verifica il canale e la connessione"))
             } else {
                 s.watcher.listing = move log
                 let latest = s.watcher.latest
@@ -106,8 +106,8 @@ priv fn watcher_step(mut s: Screen) -> bool needs { Sys, Win, std.sys.Fs } {
             let offline = log.contains("is not live") || log.contains("is offline") || log.contains("not currently live") || log.trim() == "False"
             let live = log.trim() == "True"
             if !offline && !live {
-                s.prefs.channels[i].result = "Stato live sconosciuto"
-                notice(mut s,"Impossibile verificare lo stato della diretta")
+                s.prefs.channels[i].result = "Live status unknown"
+                notice(mut s,ui(s.it,"Could not check if the channel is live","Impossibile verificare lo stato della diretta"))
             } else { apply_scan(mut s,i,live) }
         }
         persist(mut s)
