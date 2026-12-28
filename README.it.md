@@ -1,6 +1,4 @@
-# Media Downloader per Windows <a href="https://github.com/mdrzn/media-downloader/releases"><img align="right" height="20" src="https://img.shields.io/github/downloads/mdrzn/media-downloader/total?label=download&amp;color=26af92" alt="Download delle release"></a>
-
-[English](README.md) · **Italiano**
+# <a href="https://github.com/mdrzn/media-downloader/releases"><img align="right" height="20" src="https://img.shields.io/github/downloads/mdrzn/media-downloader/total?label=download&amp;color=26af92" alt="Download delle release"></a> <a href="README.it.md" title="Italiano"><img align="right" width="22" height="22" src="https://github.githubassets.com/images/icons/emoji/unicode/1f1ee-1f1f9.png?v8" alt="IT"></a><a href="README.md" title="English"><img align="right" width="22" height="22" src="https://github.githubassets.com/images/icons/emoji/unicode/1f1ec-1f1e7.png?v8" alt="EN"></a>&nbsp; Media Downloader per Windows
 
 [![Windows x64](https://img.shields.io/badge/Windows-x64-2870b8)](https://github.com/mdrzn/media-downloader/releases/latest)
 [![Licenza](https://img.shields.io/badge/licenza-GPL--3.0--or--later-79889a)](LICENSE)
