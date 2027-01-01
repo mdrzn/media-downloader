@@ -59,6 +59,12 @@ In **Canali**, aggiungi un link Twitch o Kick e attiva il canale. Al primo contr
 
 L’app produce un SRT con il codice lingua, ad esempio `video.en.srt`. Se il file esiste, conserva il precedente. Per i file locali con incorporamento abilitato crea una copia `.sub.mp4` o equivalente, senza ricodificare il video. Disattiva l’incorporamento per produrre solo l’SRT e risparmiare spazio. Per un nuovo download con incorporamento la versione finale contiene la traccia di testo. Se il passaggio fallisce, controlla Cronologia.
 
+### Riprendere una trascrizione lunga
+
+Se Cohere raggiunge il limite di output, si ripete o riceve troppo audio, l’app divide il segmento in un punto a basso volume e riprova solo quel tratto. Se il problema persiste, il messaggio indica il minuto e il secondo della registrazione.
+
+Dopo un’interruzione, scegli **Riprova** oppure seleziona di nuovo il video salvato. Mantieni la stessa lingua di Cohere e la stessa cartella di lavoro. La sottocartella `.cohere-resume` contiene le parole e i tempi dei segmenti completati. L’app riutilizza i segmenti con audio identico, ricostruisce l’SRT in ordine e rimuove i punti di ripresa usati dopo aver scritto il file. Se abbandoni un lavoro, puoi eliminare i dati residui a programma chiuso.
+
 ## Capitoli per argomento
 
 In **Impostazioni → Capitoli** scegli un servizio, indica il modello e premi **Salva**. Puoi cambiare servizio senza perdere i modelli salvati.
@@ -90,9 +96,12 @@ Il risultato è una copia come `video.chapters.mp4` nella stessa cartella, con i
 | Ctrl+Alt+D | Mostra l’app e incolla dagli appunti, se abilitato |
 | Ctrl+Q | Esci |
 
+Per avviare l’app nell’area di notifica, aggiungi `--tray` alla destinazione del collegamento di avvio. Se l’icona non è disponibile, l’app mostra la finestra.
+
 Da PowerShell, questi comandi raggiungono anche la finestra già aperta.
 
 ```powershell
+.\MediaDownloaderBlood.exe --tray
 .\MediaDownloaderBlood.exe --settings
 .\MediaDownloaderBlood.exe --download "https://example.org/clip.mp4"
 .\MediaDownloaderBlood.exe --audio "https://example.org/clip.mp4"
@@ -113,8 +122,11 @@ Servono Blood 0.0.24 per Windows x64 e una toolchain di collegamento Windows com
 .\MediaDownloaderBlood.exe --diagnose | Out-String
 python tests\smoke.py
 python tests\chapters.py
+python tests\recovery.py
 python tests\gpu.py "E:\Video\clip.mp4" --mode cohere --seconds 90
 ```
+
+Il test `recovery.py` richiede anche Clang e LLD di LLVM per Windows. Usa un modello simulato in una cartella temporanea per verificare i tentativi e la ripresa senza GPU.
 
 Python serve solo ai test d’integrazione. Il test locale serve un video sintetico su loopback. Il test GPU estrae una clip temporanea, verifica i tempi dell’SRT, la lingua della traccia incorporata e l’integrità del file della prova. Per eseguire il test usa parlato inglese. I modi supportati sono `cohere`, `whisper` e `download`.
 

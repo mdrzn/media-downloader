@@ -155,3 +155,38 @@ test "tray recent files follow completion order, exclude failures and select out
     j.media = "source.sub.mp4"
     assert recent_path(j) == j.media
 }
+
+test "Cohere splits only recoverable errors with bounded depth and duration" {
+    for code in [17i32,18,19] { assert can_split(code,32000,3) }
+    assert !can_split(0,480000,0)
+    assert !can_split(5,480000,0)
+    assert !can_split(18,31999,0)
+    assert !can_split(19,480000,4)
+    let raw = Vec.filled<u8>(128000,1)
+    assert split_point(raw.view_of()) == 32000
+    for i in 70080u64..70720 { raw[i] = 0 }
+    assert split_point(raw.view_of()) == 35200
+}
+
+test "Cohere resume validates words and distinguishes language and PCM" {
+    let a = [0u8,1,2,3]
+    assert clip_key(a[0..4],"it") != clip_key(a[0..4],"en")
+    assert clip_key(a[0..4],"en") != clip_key(a[0..2],"en")
+    let ok = ClipResult { status: 0, words: [TimedWord { first: 3, last: 1000, text: "Hello" }] }
+    let data = std.json.encode(ok)
+    assert cached_clip(data,16000).status == 0
+    assert cached_clip(data,15840).status != 0
+    assert cached_clip("{",16000).status != 0
+    assert cached_clip(std.json.encode(ClipResult { status: 18 }),16000).status != 0
+    assert cached_clip(std.json.encode(ClipResult { status: 0 }),16000).status == 0
+}
+test "tray launch is a standalone command" {
+    assert valid_args(["--tray"])
+    assert !valid_args(["--tray","--quit"])
+}
+
+test "worker diagnostic preserves the recording time in both languages" {
+    let line = "ERROR: Cohere at 02:57:11,650 (status 18). Retry to resume."
+    assert status_text(false,line) == line
+    assert status_text(true,line) == "Errore Cohere a 02:57:11,650 (codice 18). Scegli Riprova per riprendere."
+}

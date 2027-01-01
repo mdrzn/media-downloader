@@ -61,6 +61,12 @@ In **Channels**, add a Twitch or Kick link and enable monitoring. The first chec
 
 The app writes a language-tagged SRT such as `video.en.srt` and preserves any existing file. For local inputs, embedding creates a copy such as `video.sub.mp4` without re-encoding the video. Disable embedding to save disk space and keep only the SRT alongside your original. New downloads with embedding enabled include a subtitle track. Check **History** if the last step fails.
 
+### Resuming a long transcription
+
+If Cohere hits its output limit, repeats itself or receives too much audio, the app splits the affected clip at a quiet point and retries the shorter sections. If the problem persists, the error shows the time in the recording.
+
+After an interruption, choose **Retry** or select the saved video again. Keep the same Cohere language and work folder. The `.cohere-resume` subfolder stores words and timestamps for completed clips. The app reuses clips with identical audio, rebuilds the SRT in order and removes the checkpoints it used once the SRT is saved. If you abandon a job, you can delete leftover checkpoints while the app is closed.
+
 ## Topic chapters
 
 In **Settings → Chapters**, select a provider, choose a model and click **Save**. You can switch providers without losing saved model preferences.
@@ -92,9 +98,12 @@ The app writes a separate file such as `video.chapters.mp4` next to the original
 | Ctrl+Alt+D | Show the app and paste from the clipboard when enabled |
 | Ctrl+Q | Quit |
 
+To start in the notification area at sign-in, add `--tray` to your startup shortcut. If Windows cannot create the tray icon, the main window opens.
+
 These PowerShell commands also work with a running instance.
 
 ```powershell
+.\MediaDownloaderBlood.exe --tray
 .\MediaDownloaderBlood.exe --settings
 .\MediaDownloaderBlood.exe --download "https://example.org/clip.mp4"
 .\MediaDownloaderBlood.exe --audio "https://example.org/clip.mp4"
@@ -115,8 +124,11 @@ Use Blood 0.0.24 for Windows x64 with a compatible Windows linker. The build scr
 .\MediaDownloaderBlood.exe --diagnose | Out-String
 python tests\smoke.py
 python tests\chapters.py
+python tests\recovery.py
 python tests\gpu.py "E:\Video\clip.mp4" --mode cohere --seconds 90
 ```
+
+The optional `recovery.py` test also requires LLVM Clang and LLD for Windows. It uses an isolated test DLL to check retries and resume without a GPU.
 
 Only the integration tests need Python. The smoke and chapter tests use synthetic files and local HTTP servers. The GPU test extracts a temporary clip and verifies SRT timings, the embedded track language and the original clip’s integrity. Use English speech for this test. Available modes are `cohere`, `whisper` and `download`.
 

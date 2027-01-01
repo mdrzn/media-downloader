@@ -225,7 +225,7 @@ priv fn gui(mut s: Screen, args: Vec<str>) -> u8 needs { Win, FrameApi, Ui, Sys,
     let frame = Surface {}
     defer dispose_surface(mut frame)
     let hits = paint(hwnd,mut s,mut frame)
-    let _ = Win.show(hwnd,5)
+    if !s.tray || args.is_empty() || args[0] != "--tray" { let _ = Win.show(hwnd,5) }
     run_command(mut s,hwnd,args)
     let m = Msg {}
     while !s.quit && Win.get(mut m,0,0,0) > 0 {

@@ -48,6 +48,12 @@ priv fn status_text(it: bool, value: str) -> str {
         }
     }
     if value.starts_with("Registrati ") && value.ends_with(" VOD") && !it { return value.replace("Registrati ","").replace(" VOD"," VODs indexed") }
+    if it && value == "Could not write subtitles. Check the work folder and retry." {
+        return "Impossibile scrivere i sottotitoli. Controlla la cartella di lavoro e riprova."
+    }
+    if it && value.starts_with("ERROR: Cohere at ") {
+        return value.replace("ERROR: Cohere at ","Errore Cohere a ").replace("(status ","(codice ").replace("Retry to resume.","Scegli Riprova per riprendere.")
+    }
     if it && value.starts_with("Missing ") { return value.replace("Missing ","Manca ") }
     if it && value.starts_with("Could not start ") { return value.replace("Could not start ","Avvio non riuscito per ") }
     if it && value.contains(" • code ") {

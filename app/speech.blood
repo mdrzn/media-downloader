@@ -131,8 +131,8 @@ priv fn quiet_cut(bytes: [u8]) -> u64 {
     cut
 }
 
-priv fn transcribe(pcm: str, language: str, tools: str) -> u8 needs { Sys, Speech, ClipboardApi, std.sys.Fs, std.sys.Stdio } {
-    if !pcm.ends_with(".pcm") || language.len() != 2 || language.contains("\0") { return 2 }
+priv fn transcribe(pcm: str, language: str, tools: str, work: str) -> u8 needs { Sys, Speech, ClipboardApi, std.sys.Fs, std.sys.Stdio } {
+    if !pcm.ends_with(".pcm") || language.len() != 2 || language.skip_bytes(0,std.text.is_ascii_alpha) != 2 { return 2 }
     let file = Sys.open(wide(pcm).view_of(),0x80000000,1,Inherit {},3,128,0)
     if file == std.u64.MAX { return 3 }
     defer { let _ = Sys.close(file) }
@@ -158,49 +158,66 @@ priv fn transcribe(pcm: str, language: str, tools: str) -> u8 needs { Sys, Speec
     Speech.init_run(api[4],mut run)
     run.stamps = 3
     run.language = Speech.language(arena+15360000,std.bytes.of_str("$language\0"))
-    let clips: [u64;8] = [0u64;8]
-    let lengths: [i32;8] = [0i32;8]
-    let offsets: [u64;8] = [0u64;8]
-    let bytes = Vec.filled<u8>(960000,0)
+    let cache = "$work\\.cohere-resume"
+    let enabled = work != "" && mkdir(cache)
+    let checkpoints: Vec<str> = []
+    let bytes = Vec.filled<u8>(8*960000,0)
     let samples = Vec.filled<f32>(480000,0.0)
     let cues = Cues { length: size/32 }
     let pos = 0u64
     while pos < size {
-        let count = 0u64
-        while count < 8 && pos < size {
+        let parts: Vec<Clip> = []
+        let resumed = 0u64
+        while parts.len() < 8 && pos < size {
+            let slot = parts.len()
+            let base = slot*960000
             let remaining = size-pos
             let n = std.num.min(remaining,960000u64)
             let got = 0u32
-            let dst = bytes.slice_mut(0,n)
+            let dst = bytes.slice_mut(base,base+n)
             if Sys.read(file,mut dst,n.to_u32(),mut got,0) == 0 || got.to_u64() != n { return 9 }
-            let len = if remaining > n { quiet_cut(bytes.view_of()) } else { n/2 }
-            for i in 0..len { samples[i] = sample(bytes.view_of(),i).to_f32()/32768.0 }
-            clips[count] = arena+count*1920000
-            Speech.copy(clips[count],samples.view_of(),4*len)
-            lengths[count] = len.to_i32()
-            offsets[count] = pos/32
+            let raw = bytes.slice(base,base+n)
+            let len = if remaining > n { quiet_cut(raw) } else { n/2 }
+            let addr = arena+slot*1920000
+            let part = Clip { address: addr, len, offset: pos/32 }
+            if enabled {
+                part.path = "$cache\\${clip_key(raw[0..len*2],language)}"
+                if exists(part.path) { part.result = cached_clip(load(part.path),len) }
+                checkpoints.push(part.path.clone())
+            }
+            if part.result.status == 0 { resumed += 1 }
+            else {
+                for i in 0..len { samples[i] = sample(raw,i).to_f32()/32768.0 }
+                Speech.copy(addr,samples.view_of(),4*len)
+            }
+            parts.push(move part)
             pos += len*2
             if len*2 != n && Sys.seek(file,pos.to_i64(),0,0) == 0 { return 9 }
-            count += 1
         }
-        if Speech.run(api[9],h,clips[0..8],lengths[0..8],count.to_i32(),run) != 0 || Speech.count(api[10],h) != count.to_i32() { return 10 }
-        for i in 0..count {
-            let idx = i.to_i32()
-            let words = Speech.status(api[12],h,idx)
-            if Speech.status(api[11],h,idx) != 0 || words < 0 { return 11 }
-            if words == 0 && native_text(Speech.full_text(api[13],h,idx)).trim() != "" { return 12 }
-            let end = std.num.max(1u64,lengths[i].to_u64()/16)
-            for j in 0i32..words {
-                let w = SpeechWord {}
-                Speech.init_word(api[14],mut w)
-                if Speech.word(api[15],h,idx,j,mut w) != 0 || w.begin < 0 || w.end < 0 { return 13 }
-                add_word(mut cues,offsets[i]+std.num.min(w.begin.to_u64(),end-1),offsets[i]+std.num.min(w.end.to_u64(),end),native_text(w.text).trim())
+        if resumed > 0 { let _ = try std.sys.Stdio.write_out("RESUMED $resumed clips\n") }
+        let pending: Vec<u64> = []
+        for i in 0..parts.len() { if parts[i].result.status != 0 { pending.push(i) } }
+        if !decode_missing(mut parts,api.view_of(),h,run) { return 10 }
+        // Save all successful siblings before any split can fail or be interrupted.
+        for i in pending {
+            if parts[i].result.status == 0 && !checkpoint(parts[i]) { let _ = try std.sys.Stdio.write_out("Checkpoint unavailable\n") }
+        }
+        for i in 0..parts.len() {
+            if parts[i].result.status != 0 {
+                let base = i*960000
+                let raw = bytes.slice(base,base+parts[i].len*2)
+                let code = recover_clip(mut parts[i],raw,0,api.view_of(),h,run)
+                if code != 0 { return code }
+                if !checkpoint(parts[i]) { let _ = try std.sys.Stdio.write_out("Checkpoint unavailable\n") }
             }
+            let start = parts[i].offset
+            for w in parts[i].result.words { add_word(mut cues,start+w.first,start+w.last,w.text) }
         }
         if (try std.sys.Stdio.write_out("PROGRESS ${pos*100/size}\n")) is .Err(_) { return 70 }
     }
     flush_cue(mut cues,cues.length)
     if cues.count == 0 { return 14 }
     if !save("${stem(pcm)}.srt",cues.data) { return 15 }
+    for path in checkpoints { let _ = Sys.rm(wide(path).view_of()) }
     0
 }

@@ -84,7 +84,7 @@ priv fn launch_task(mut j: Task, tools: str, exe: str, root: str, prefs: Setting
         if !exists(temp_audio(j)) { j.phase = EXTRACT; return Child {} }
         if j.cohere {
             exe_path = exe.clone()
-            args = ["--speech",temp_audio(j),j.lang.clone()]
+            args = ["--speech",temp_audio(j),j.lang.clone(),parent(j.dir)]
         } else {
             exe_path = "$tools\\whisper\\whisper-cli.exe"
             args = ["-m","$tools\\models\\ggml-${prefs.whisper_model}.bin","-f",temp_audio(j),"-l",j.lang.clone(),"-osrt","-of","${j.dir}\\audio","-pp","-t","6"]
@@ -142,7 +142,11 @@ priv fn finish_stage(mut j: Task, code: u32, msg: str) needs { Sys } {
     if code != 0 {
         if j.phase == EMBED && j.media != "" { let _ = Sys.rm(wide(j.media).view_of()) }
         if j.phase == SPEECH && j.cohere {
-            fail_task(mut j,if code == 14 { "No speech detected" } else { "Cohere CUDA • code $code. Check GPU drivers and memory." })
+            let reason = if msg.starts_with("ERROR: Cohere") { msg.clone() }
+                else if code == 14 { "No speech detected" }
+                else if code == 15 { "Could not write subtitles. Check the work folder and retry." }
+                else { "Cohere CUDA • code $code. Check GPU drivers and memory." }
+            fail_task(mut j,reason)
         } else { fail_task(mut j,if msg != "" { msg.clone() } else { "${phase_text(j,false)} • code $code" }) }
         return
     }

@@ -1,0 +1,136 @@
+namespace app
+
+// Times are relative to the original clip. Results are owned because another
+// transcribe_run_batch invalidates every word pointer in the previous batch.
+@derive(std.Json)
+priv struct TimedWord {
+    priv first: u64
+    priv last: u64
+    priv text: str
+}
+@derive(std.Json)
+priv struct ClipResult {
+    priv status: i32 = -1
+    priv words: Vec<TimedWord> = []
+}
+priv struct Clip {
+    priv address: u64
+    priv len: u64
+    priv offset: u64
+    priv path: str = ""
+    priv result: ClipResult = ClipResult {}
+}
+
+priv fn can_split(status: i32, length: u64, depth: u64) -> bool {
+    (status == 17 || status == 18 || status == 19) && depth < 4 && length >= 32000
+}
+
+// Search a quiet 20 ms window within one second of the middle.
+// Boundaries stay aligned to whole milliseconds at 16 kHz.
+priv fn split_point(raw: [u8]) -> u64 {
+    let len = raw.len()/2
+    let mid = len/32*16
+    let radius = std.num.min(16000u64,len/160*16)
+    let cut = mid
+    let best = std.u64.MAX
+    let distance = std.u64.MAX
+    let at = mid-radius
+    while at <= mid+radius {
+        let energy = 0u64
+        for j in at-160..at+160 {
+            let v = sample(raw,j)
+            energy += (v*v).to_u64()
+        }
+        let d = if at > mid { at-mid } else { mid-at }
+        if energy < best || (energy == best && d < distance) {
+            cut = at
+            best = energy
+            distance = d
+        }
+        at += 320
+    }
+    cut
+}
+
+priv fn clip_key(raw: [u8], language: str) -> str {
+    let digest = std.enc.hex_32(std.crypto.sha256(raw))
+    "blood-v1-060-2b-f16-$language-$digest.json"
+}
+priv fn cached_clip(data: str, len: u64) -> ClipResult {
+    let .Ok(result) = try std.json.decode<ClipResult>(data) else { return ClipResult {} }
+    if result.status != 0 { return ClipResult {} }
+    let end = std.num.max(1u64,len/16)
+    for w in result.words {
+        if w.first >= end || w.last > end { return ClipResult {} }
+    }
+    result
+}
+priv fn checkpoint(part: Clip) -> bool needs { Sys, std.sys.Fs } {
+    part.path == "" || save(part.path,std.json.encode(part.result))
+}
+
+priv fn read_result(api: [u64], h: u64, idx: i32, length: u64) -> ClipResult needs { Speech } {
+    let status = Speech.status(api[11],h,idx)
+    if status != 0 { return ClipResult { status } }
+    let words = Speech.status(api[12],h,idx)
+    if words < 0 || (words == 0 && native_text(Speech.full_text(api[13],h,idx)).trim() != "") {
+        return ClipResult { status: -12 }
+    }
+    let end = std.num.max(1u64,length/16)
+    let result = ClipResult { status: 0 }
+    for j in 0i32..words {
+        let w = SpeechWord {}
+        Speech.init_word(api[14],mut w)
+        if Speech.word(api[15],h,idx,j,mut w) != 0 || w.begin < 0 || w.end < 0 { return ClipResult { status: -13 } }
+        result.words.push(TimedWord { first: std.num.min(w.begin.to_u64(),end-1),
+            last: std.num.min(w.end.to_u64(),end), text: native_text(w.text).trim().clone() })
+    }
+    result
+}
+priv fn decode_missing(mut parts: Vec<Clip>, api: [u64], h: u64, run: RunParams) -> bool needs { Speech } {
+    let clips: [u64;8] = [0u64;8]
+    let lengths: [i32;8] = [0i32;8]
+    let indices: [u64;8] = [0u64;8]
+    let n = 0u64
+    for i in 0..parts.len() {
+        if parts[i].result.status == 0 { continue }
+        clips[n] = parts[i].address
+        lengths[n] = parts[i].len.to_i32()
+        indices[n] = i
+        n += 1
+    }
+    if n == 0 { return true }
+    if Speech.run(api[9],h,clips[0..8],lengths[0..8],n.to_i32(),run) != 0 || Speech.count(api[10],h) != n.to_i32() { return false }
+    for j in 0..n {
+        parts[indices[j]].result = read_result(api,h,j.to_i32(),lengths[j].to_u64())
+    }
+    true
+}
+priv fn recover_clip(mut part: Clip, raw: [u8], depth: u64, api: [u64], h: u64, run: RunParams) -> u8 needs { Speech, std.sys.Stdio } {
+    let status = part.result.status
+    if status == 0 { return 0 }
+    if !can_split(status,part.len,depth) {
+        let _ = try std.sys.Stdio.write_out("ERROR: Cohere at ${stamp(part.offset)} (status $status). Retry to resume.\n")
+        return 11
+    }
+    let cut = split_point(raw)
+    let _ = try std.sys.Stdio.write_out("SPLIT ${part.offset} ms status $status: $cut+${part.len-cut}\n")
+    let halves: Vec<Clip> = [
+        Clip { address: part.address, len: cut, offset: part.offset },
+        Clip { address: part.address+cut*4, len: part.len-cut, offset: part.offset+cut/16 }
+    ]
+    if !decode_missing(mut halves,api,h,run) { return 10 }
+    let left = recover_clip(mut halves[0],raw[0..cut*2],depth+1,api,h,run)
+    if left != 0 { return left }
+    let right = recover_clip(mut halves[1],raw[cut*2..raw.len()],depth+1,api,h,run)
+    if right != 0 { return right }
+    let combined = ClipResult { status: 0 }
+    for half in halves {
+        let delta = half.offset-part.offset
+        for word in half.result.words {
+            combined.words.push(TimedWord { first: word.first+delta, last: word.last+delta, text: word.text.clone() })
+        }
+    }
+    part.result = move combined
+    0
+}

@@ -3,7 +3,7 @@ namespace app
 priv fn valid_args(args: Vec<str>) -> bool {
     if args.is_empty() { return true }
     let op = args[0]
-    if args.len() == 1 { return op == "--quit" || op == "--settings" || op == "--pause" || op == "--resume" || op == "--check" || op == "--menu" || valid_url(op) }
+    if args.len() == 1 { return op == "--tray" || op == "--quit" || op == "--settings" || op == "--pause" || op == "--resume" || op == "--check" || op == "--menu" || valid_url(op) }
     if args.len() != 2 { return false }
     if op == "--audio" || op == "--download" { return valid_url(args[1]) }
     op == "--latest" || op == "--transcribe"
@@ -11,6 +11,7 @@ priv fn valid_args(args: Vec<str>) -> bool {
 priv fn run_command(mut s: Screen, hwnd: u64, args: Vec<str>) needs { Sys, Win, Ui, std.sys.Fs } {
     if !valid_args(args) || args.is_empty() { return }
     let op = args[0]
+    if op == "--tray" { return }
     if op == "--quit" { s.quit = true; return }
     if op == "--menu" || op == "--settings" {
         reveal(hwnd)
